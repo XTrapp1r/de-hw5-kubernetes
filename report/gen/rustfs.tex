@@ -1,0 +1,17 @@
+\begin{Verbatim}
+$ kubectl -n s3 get sts,pods,svc,pvc -o wide
+pod/rustfs-0   1/1     Running   0          63s   10.244.2.8   hw5-worker   <none>           <none>
+pod/rustfs-1   1/1     Running   0          63s   10.244.2.7   hw5-worker   <none>           <none>
+pod/rustfs-2   1/1     Running   0          63s   10.244.2.6   hw5-worker   <none>           <none>
+pod/rustfs-3   1/1     Running   0          63s   10.244.2.9   hw5-worker   <none>           <none>
+persistentvolumeclaim/data-rustfs-0  Bound  pvc-c74b15e3-0ead-45dc-9e46-283a779eb4f3  2Gi  RWO
+persistentvolumeclaim/data-rustfs-1  Bound  pvc-b7084ccc-3d60-46c9-b136-7f5bead04528  2Gi  RWO
+persistentvolumeclaim/data-rustfs-2  Bound  pvc-b7160e30-0cf8-44e7-9564-ff278da9d77f  2Gi  RWO
+persistentvolumeclaim/data-rustfs-3  Bound  pvc-e66863d1-0b6b-48bf-9214-b718daa1c0c2  2Gi  RWO
+$ rfs_admin_k8s info | python3 src/rfs_info.py
+mode=online backend=Erasure sets=[1] drives/set=[4] parity STANDARD=2 -> EC 2+2; online=4 offline=0
+  http://rustfs-0.rustfs-hl.s3.svc.cluster.local:9000/data  ok
+  http://rustfs-1.rustfs-hl.s3.svc.cluster.local:9000/data  ok
+  http://rustfs-2.rustfs-hl.s3.svc.cluster.local:9000/data  ok
+  http://rustfs-3.rustfs-hl.s3.svc.cluster.local:9000/data  ok
+\end{Verbatim}

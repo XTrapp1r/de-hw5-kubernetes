@@ -1,0 +1,50 @@
+\begin{Verbatim}
+$ cat k8s/quota/quota.yaml
+  hard:
+    requests.cpu: "2"
+    limits.cpu: "2"
+    requests.memory: 512Mi
+    limits.memory: 512Mi
+    pods: "6"
+$ kubectl apply -f k8s/quota/pod-no-limits.yaml
+Error from server (Forbidden): error when creating "k8s/quota/pod-no-limits.yaml": pods "no-limits" is forbidden: failed quota: team-a-quota: must specify limits.cpu for: pairs; limits.memory for: pairs; requests.cpu for: pairs; requests.memory for: pairs
+[exit code 1]
+$ kubectl apply -f k8s/quota/pod-too-big.yaml
+Error from server (Forbidden): error when creating "k8s/quota/pod-too-big.yaml": pods "too-big" is forbidden: exceeded quota: team-a-quota, requested: limits.cpu=3,requests.cpu=3, used: limits.cpu=0,requests.cpu=0, limited: limits.cpu=2,requests.cpu=2
+[exit code 1]
+$ kubectl -n team-a get pods -o wide
+NAME                  READY   STATUS    RESTARTS   AGE   IP            NODE         NOMINATED NODE   READINESS GATES
+quota-parts-0-c9lgk   1/1     Running   0          4s    10.244.2.15   hw5-worker   <none>           <none>
+quota-parts-2-56pq5   1/1     Running   0          4s    10.244.2.16   hw5-worker   <none>           <none>
+$ kubectl -n team-a describe resourcequota team-a-quota
+Name:            team-a-quota
+Namespace:       team-a
+Resource         Used   Hard
+--------         ----   ----
+limits.cpu       2      2
+limits.memory    256Mi  512Mi
+pods             2      6
+requests.cpu     2      2
+requests.memory  256Mi  512Mi
+$ kubectl -n team-a get events --field-selector reason=FailedCreate -o custom-columns='TIME:.lastTimestamp,COUNT:.count,MESSAGE:.message' | head -4
+2026-11-26T17:15:56Z   1       Error creating: pods "quota-parts-1-5vjfg" is forbidden: exceeded quota: team-a-quota, requested: limits.cpu=1,requests.cpu=1, used: limits.cpu=2,requests.cpu=2, limited: limits.cpu=2,requests.cpu=2
+2026-11-26T17:15:57Z   1       Error creating: pods "quota-parts-1-94npt" is forbidden: exceeded quota: team-a-quota, requested: limits.cpu=1,requests.cpu=1, used: limits.cpu=2,requests.cpu=2, limited: limits.cpu=2,requests.cpu=2
+$ kubectl -n team-a get events --field-selector reason=FailedCreate -o jsonpath='{range .items[*]}{.count}{"\n"}{end}' | awk '{s+=$1} END {print "отказов создания пода (FailedCreate):", s}'
+отказов создания пода (FailedCreate): 13
+$ times team-a app=quota-parts
+t=0: 20:15:56
+POD                                  PRIO NODE         создан назначен ожидание  старт  конец  ИТОГ
+quota-parts-0-c9lgk                     0 hw5-worker        0        0        0      1      7  Completed (exit 0)
+quota-parts-2-56pq5                     0 hw5-worker        0        0        0      1      7  Completed (exit 0)
+quota-parts-1-r4w56                     0 hw5-worker        9        9        0     10     16  Completed (exit 0)
+quota-parts-4-sg5wt                     0 hw5-worker        9        9        0     10     16  Completed (exit 0)
+quota-parts-3-rmt8r                     0 hw5-worker       18       18        0     19     25  Completed (exit 0)
+quota-parts-5-qqhch                     0 hw5-worker       18       18        0     19     25  Completed (exit 0)
+quota-parts-6-4pqlh                     0 hw5-worker       27       27        0     28     34  Completed (exit 0)
+quota-parts-7-wh2q8                     0 hw5-worker       27       27        0     28     34  Completed (exit 0)
+подов 8, завершённых 8
+$ python3 src/concurrency.py logs/08_quota_watch.log quota-parts
+максимум одновременно работавших подов quota-parts*: 2 (впервые в 20:15:57.032, по журналу наблюдения logs/08_quota_watch.log)
+$ python3 src/compare.py ../hw3/results/mapreduce results/quota
+ИТОГ: все файлы побайтно совпадают с ДЗ-3
+\end{Verbatim}

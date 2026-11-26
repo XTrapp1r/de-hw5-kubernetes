@@ -1,0 +1,34 @@
+\begin{Verbatim}
+$ kubectl describe node hw5-worker2 | sed -n '/^Non-terminated Pods:/,/^Events:/p' | grep -vE 'ephemeral|hugepages'
+  Namespace                   Name                CPU Requests  CPU Limits  Memory Requests  Memory Limits  Age
+  hw5                         bg-cpu-0-f4j2h      1 (25%)       1 (25%)     128Mi (1%)       128Mi (1%)     1s
+  hw5                         bg-cpu-1-nhc6g      1 (25%)       1 (25%)     128Mi (1%)       128Mi (1%)     1s
+  hw5                         bg-cpu-2-vf6jx      1 (25%)       1 (25%)     128Mi (1%)       128Mi (1%)     1s
+  kube-system                 kindnet-25rd6       100m (2%)     0 (0%)      50Mi (0%)        0 (0%)         3m29s
+  Resource           Requests     Limits
+  cpu                3100m (77%)  3 (75%)
+$ kubectl -n hw5 get pods -o wide
+NAME               READY   STATUS    RESTARTS   AGE   IP            NODE          NOMINATED NODE   READINESS GATES
+bg-cpu-0-f4j2h     1/1     Running   0          7s    10.244.1.20   hw5-worker2   <none>           <none>
+bg-cpu-1-nhc6g     1/1     Running   0          7s    10.244.1.21   hw5-worker2   <none>           <none>
+bg-cpu-2-vf6jx     1/1     Running   0          7s    10.244.1.19   hw5-worker2   <none>           <none>
+pairs-wait-ztldf   0/1     Pending   0          6s    <none>        <none>        <none>           <none>
+$ kubectl -n hw5 describe pod -l run=wait | sed -n '/^Conditions:/,/^Volumes:/p; /^QoS/p; /^Events:/,$p'
+  PodScheduled   False
+  Warning  FailedScheduling  6s    default-scheduler  0/3 nodes are available: 1 Insufficient cpu, 1 node(s) didn't match Pod's node affinity/selector, 1 node(s) had untolerated taint(s). preemption: 0/3 nodes are available: 1 No preemption victims found for incoming pod, 2 Preemption is not helpful for scheduling.
+$ times hw5
+t=0: 20:13:39
+POD                                  PRIO NODE         создан назначен ожидание  старт  конец  ИТОГ
+bg-cpu-0-f4j2h                          0 hw5-worker2       0        0        0      0     41  Completed (exit 0)
+bg-cpu-1-nhc6g                          0 hw5-worker2       0        0        0      0     41  Completed (exit 0)
+bg-cpu-2-vf6jx                          0 hw5-worker2       0        0        0      0     41  Completed (exit 0)
+pairs-wait-ztldf                        0 hw5-worker2       1       42       41     43     43  Completed (exit 0)
+подов 4, завершённых 4
+время         POD               PRIO  NODE         NOMINATED  PHASE      REASON     DISRUPTION
+20:14:21.649  pairs-wait-ztldf  0     hw5-worker2  <none>     Pending    <none>     <none>
+20:14:22.062  pairs-wait-ztldf  0     hw5-worker2  <none>     Running    <none>     <none>
+20:14:23.565  pairs-wait-ztldf  0     hw5-worker2  <none>     Running    Completed  <none>
+20:14:24.615  pairs-wait-ztldf  0     hw5-worker2  <none>     Succeeded  Completed  <none>
+$ python3 src/compare.py ../hw3/results/mapreduce results/wait
+ИТОГ: все файлы побайтно совпадают с ДЗ-3
+\end{Verbatim}

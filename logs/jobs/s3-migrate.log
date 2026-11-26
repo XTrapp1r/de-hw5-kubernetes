@@ -1,0 +1,14 @@
+### s3-migrate-8b4gg
+источник http://host.docker.internal:9000 -> приёмник http://rustfs.s3.svc.cluster.local:9000, бакет hh-lake, префиксы ['raw/', 'ref/', 'results/mapreduce/', 'results/duckdb/']
+создан бакет hh-lake
+raw/hh/all_vacancies.csv: 47339239 байт md5 83b5e226a6077e03444a6f42601ebf83 -> 83b5e226a6077e03444a6f42601ebf83 OK
+ref/skills.csv: 5089 байт md5 11f4b63e3f71d40049ca101e2501fc0d -> 11f4b63e3f71d40049ca101e2501fc0d OK
+results/mapreduce/_SUCCESS: 0 байт md5 d41d8cd98f00b204e9800998ecf8427e -> d41d8cd98f00b204e9800998ecf8427e OK
+results/mapreduce/_manifest.json: 2120 байт md5 447e41f5bdfa51349f18d29dd3e6d6ed -> 447e41f5bdfa51349f18d29dd3e6d6ed OK
+results/mapreduce/pairs_k2.csv: 45282 байт md5 371b9244114b55993c0b8673787cc1fc -> 371b9244114b55993c0b8673787cc1fc OK
+results/mapreduce/skills_k1.csv: 1178 байт md5 ba8cd64cb8d43fc055564ae9d3235127 -> ba8cd64cb8d43fc055564ae9d3235127 OK
+results/mapreduce/triples_k3.csv: 346127 байт md5 4bdf614b7fdc692ca69e533b5fb5cb94 -> 4bdf614b7fdc692ca69e533b5fb5cb94 OK
+results/duckdb/pairs_k2.csv: 45384 байт md5 d2b7ac446e245bd79489c23ace889c6e -> d2b7ac446e245bd79489c23ace889c6e OK
+results/duckdb/skills_k1.csv: 1180 байт md5 89de503f53679a65be9beaf6a578b1f6 -> 89de503f53679a65be9beaf6a578b1f6 OK
+results/duckdb/triples_k3.csv: 346711 байт md5 7909f83dbc1331f620237cb111954915 -> 7909f83dbc1331f620237cb111954915 OK
+перенесено 48132310 байт

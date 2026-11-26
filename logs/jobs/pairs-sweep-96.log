@@ -1,0 +1,10 @@
+### pairs-sweep-96-sxmx9
+pod pairs-sweep-96-sxmx9 узел hw5-worker2: requests cpu=2000m memory=96Mi, limits cpu=4000m memory=96Mi; cgroup memory.max=96.0 MiB, memory.oom.group=1, cpu.max=400000 100000
+[mem   0.0s] current=10.2 MiB anon=8.7 MiB file=0.0 MiB
+[mem   0.1s] current=26.6 MiB anon=25.0 MiB file=0.0 MiB
+[mem   0.2s] current=33.7 MiB anon=32.6 MiB file=0.0 MiB
+[mem   0.3s] current=39.4 MiB anon=37.8 MiB file=0.0 MiB
+[mem   0.5s] current=56.1 MiB anon=52.6 MiB file=0.0 MiB
+вход s3://hh-lake/raw/hh/all_vacancies.csv: 47339239 байт; словарь: 57 навыков; impl=v2
+сплитов M=12 по 4 МБ, редьюсеров R=4, воркеров W=4
+[  0.01s] запущено воркеров: 4, pid [12, 13, 14, 15]

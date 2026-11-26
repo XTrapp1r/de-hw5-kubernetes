@@ -1,0 +1,16 @@
+\begin{Verbatim}
+$ podlogs hw5 job-name=s3-migrate s3-migrate
+источник http://host.docker.internal:9000 -> приёмник http://rustfs.s3.svc.cluster.local:9000, бакет hh-lake, префиксы ['raw/', 'ref/', 'results/mapreduce/', 'results/duckdb/']
+создан бакет hh-lake
+raw/hh/all_vacancies.csv: 47339239 байт md5 83b5e226a6077e03444a6f42601ebf83 -> 83b5e226a6077e03444a6f42601ebf83 OK
+ref/skills.csv: 5089 байт md5 11f4b63e3f71d40049ca101e2501fc0d -> 11f4b63e3f71d40049ca101e2501fc0d OK
+перенесено 48132310 байт
+$ for k in raw/hh/all_vacancies.csv ref/skills.csv; do echo "$k host: $(s3host s3api head-object --bucket hh-lake --key $k --query '[ContentLength,ETag]' --output text)  k8s: $(s3k8s s3api head-object --bucket hh-lake --key $k --query '[ContentLength,ETag]' --output text)"; done
+raw/hh/all_vacancies.csv host: 47339239    "83b5e226a6077e03444a6f42601ebf83"  k8s: 47339239    "83b5e226a6077e03444a6f42601ebf83"
+ref/skills.csv host: 5089    "11f4b63e3f71d40049ca101e2501fc0d"  k8s: 5089    "11f4b63e3f71d40049ca101e2501fc0d"
+$ docker exec hw5-worker sh -c 'ls -l /var/local-path-provisioner/*/hh-lake/raw/hh/all_vacancies.csv/*/part.1' | awk '{print $5, $9}'
+23671092 …/data-rustfs-1/hh-lake/…/all_vacancies.csv/…/part.1
+23671092 …/data-rustfs-2/hh-lake/…/all_vacancies.csv/…/part.1
+23671092 …/data-rustfs-0/hh-lake/…/all_vacancies.csv/…/part.1
+23671092 …/data-rustfs-3/hh-lake/…/all_vacancies.csv/…/part.1
+\end{Verbatim}

@@ -1,0 +1,18 @@
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: hw5
+nodes:
+  - role: control-plane
+  - role: worker
+    labels:
+      hw5/pool: data
+  - role: worker
+    labels:
+      hw5/pool: batch
+    kubeadmConfigPatches:
+      - |
+        kind: JoinConfiguration
+        nodeRegistration:
+          kubeletExtraArgs:
+            - name: system-reserved
+              value: cpu=14

@@ -1,0 +1,208 @@
+\documentclass[12pt,a4paper]{article}
+
+\usepackage{fontspec}
+\usepackage{polyglossia}
+\setdefaultlanguage{russian}
+\setotherlanguage{english}
+\setmainfont{Times New Roman}[Ligatures=TeX]
+\setmonofont{Menlo}[Scale=0.80]
+\newfontfamily\cyrillicfont{Times New Roman}[Ligatures=TeX]
+\newfontfamily\cyrillicfonttt{Menlo}[Scale=0.80]
+
+\usepackage[left=2.2cm,right=1.5cm,top=2cm,bottom=2cm]{geometry}
+\usepackage{float}
+\usepackage{fvextra}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{amsmath}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xurl}
+
+\linespread{1.08}
+\setlength{\parindent}{1.25cm}
+\setlist{nosep,leftmargin=*}
+\widowpenalty=10000
+\clubpenalty=10000
+\fvset{fontsize=\scriptsize,frame=single,framesep=1.5mm,breaklines=true,breakanywhere=true}
+\captionsetup{font=small,labelsep=period}
+\newcommand{\code}[1]{\texttt{#1}}
+\sloppy
+\setlength{\emergencystretch}{4em}
+\input{gen/numbers.tex}
+
+\begin{document}
+
+\begin{titlepage}
+\centering
+\vspace*{3cm}
+{\large Домашнее задание 5\par}
+\vspace{1.5cm}
+{\LARGE\bfseries Управление ресурсами в Kubernetes:\\ пределы, планирование, приоритеты и квоты\par}
+\vspace{2cm}
+\begin{flushright}
+Выполнил: Апрелков Михаил Павлович\\
+ИИИ-3-ИнжДан-1-5
+\end{flushright}
+\vfill
+2026
+\end{titlepage}
+\setcounter{page}{2}
+
+\section{Стенд}
+
+MacBook (Apple M5 Pro, macOS 26), Docker Desktop: виртуальная машина с \VmCpu~CPU и \VmMem~ГиБ памяти, cgroup v2.
+Кластер --- kind \KindVer{} с Kubernetes \KubeVer{}: control-plane и два воркера. Программа --- расчёт навыков, пар и троек
+вакансий C/C++ своим MapReduce из ДЗ-3 (вариант 6), данные --- в RustFS со стенда ДЗ-2.
+Репозиторий: \url{https://github.com/XTrapp1r/de-hw5-kubernetes}. Вывод всех команд лежит в \code{logs/NN\_*.log},
+журналы подов --- в \code{logs/jobs/}, итоговые CSV из кластера --- в \code{results/}.
+
+Узлы разделены по пулам через метку \code{hw5/pool}. На \code{hw5-worker} (\code{data}) живёт RustFS, на \code{hw5-worker2}
+(\code{batch}) запускаются задания из опытов с планировщиком. Каждый узел kind видит все 18 CPU виртуальной машины.
+Чтобы нехватка процессора была видна на понятных числах, kubelet batch-узла резервирует 14 CPU (\code{--system-reserved=cpu=14}),
+и allocatable равен 4 CPU. Из них 100m уже занимает kindnet.
+
+\input{gen/nodes.tex}
+
+\section{Образ}
+
+В образ входят \code{mr\_skills.py} и \code{mrlib.py} из ДЗ-3 без изменений (md5 совпадают) и три тонкие обёртки.
+\code{k8s\_run.py} запускает расчёт и каждые 20~мс читает память своего cgroup (\code{memory.current}, \code{memory.stat}),
+а в конце печатает \code{memory.peak}, события \code{memory.events} и топ-10 пар. \code{k8s\_part.py} считает часть $i$ из $N$
+файла, \code{k8s\_merge.py} складывает части. Базовый образ --- \code{python:3.14-slim}, зависимости зафиксированы
+в \code{requirements.txt}, процесс работает от пользователя 1000.
+
+\input{gen/dockerfile.tex}
+
+Образ загружается в узлы через \code{kind load docker-image}, \code{imagePullPolicy: Never}.
+
+\input{gen/image.tex}
+
+\section{Задание с заявками и пределами памяти}
+
+Шаблон \code{k8s/memory/pairs-job.tmpl.yaml} --- это Job с одним подом на batch-узле. Под запускает расчёт с параметрами ДЗ-3:
+4 воркера, сплиты по 4~МБ. Данные читаются из RustFS на хосте (\code{host.docker.internal:9000}). Заявка CPU --- 2, предел --- 4.
+Память: requests = limits, значение подставляется в шаблон. Под знает свои ресурсы через downward API (\code{resourceFieldRef})
+и печатает их вместе с \code{memory.max} и \code{cpu.max} из cgroup.
+
+\subsection{Остановка по памяти}
+
+Предел 64Mi при \code{backoffLimit: 1}. По замерам каждые 0,1~с память растёт, пока мастер грузит boto3 и словарь, и к запуску воркеров
+доходит до \OomLastMiB~MiB (последний замер перед гибелью). Четыре воркера порождаются через fork, и первые же записи в общие страницы копируются (copy-on-write).
+Память cgroup упирается в \code{memory.max}, ядро убивает процессы, kubelet пишет \code{OOMKilled}, код выхода 137 (128 + SIGKILL).
+Строки «запущено воркеров» в журнале нет. В первой строке журнала пода видно \code{memory.oom.group=1}: kubelet просит ядро убивать
+контейнер целиком. В \code{dmesg} узла это видно по строке \emph{Tasks in \ldots{} are going to be killed due to memory.oom.group set}
+и по шести убитым процессам: обёртка, мастер и четыре воркера. Job controller создал второй под, тот упал так же, и Job перешёл
+в \code{Failed/BackoffLimitExceeded}.
+
+\input{gen/oom.tex}
+
+\subsection{Замер пика и выбор предела}
+
+Тот же Job с пределом 1Gi и \code{completions: 5} --- пять запусков подряд. Пик берётся из \code{memory.peak} cgroup контейнера:
+это максимум за всю жизнь контейнера, его считает ядро, поэтому короткий всплеск не теряется между замерами. Почти весь пик ---
+анонимная память (\AnonMiB~MiB), страничного кэша меньше 2~MiB. Предел --- максимум из пяти пиков плюс 25\% запаса,
+округлённый вверх до 16~MiB:
+\[
+\text{limit} = \left\lceil \frac{\PeakMiB \cdot 1{,}25}{16} \right\rceil \cdot 16 = \LimitMi~\text{MiB}.
+\]
+
+\input{gen/measure.tex}
+
+С пределом \LimitMi Mi задание завершилось, \code{memory.events} без \code{oom} и \code{max}, все три CSV побайтно совпали с ДЗ-3:
+
+\input{gen/tuned.tex}
+
+Граница: прогоны с пределами 80, 96 и 112Mi тоже падают с OOMKilled, 128Mi уже хватает. Пик \PeakMiB~MiB лежит между 112 и 128.
+Предел 128Mi оставляет меньше 1~MiB запаса --- при другом числе вакансий или версии boto3 он сломается.
+Поэтому взят \LimitMi Mi.
+
+\input{gen/sweep.tex}
+
+\section{RustFS внутри кластера}
+
+В ДЗ-2 RustFS работал на одном узле с четырьмя дисками, EC 2+2. В кластере это StatefulSet \code{rustfs} из четырёх подов
+в пространстве имён \code{s3}. У каждого пода свой PVC на 2~Gi (local-path), то есть один диск на сервер, всего тоже четыре.
+Серверы находят друг друга по headless-сервису:
+\code{RUSTFS\_VOLUMES=http://rustfs-\{0...3\}.rustfs-hl.s3.svc.cluster.local:9000/data}. У сервиса
+\code{publishNotReadyAddresses: true}, у StatefulSet --- \code{podManagementPolicy: Parallel}. Без этого вышел бы тупик:
+RustFS ждёт кворум дисков, а StatefulSet ждёт готовности предыдущего пода. Admin API показывает один erasure set из 4 дисков,
+parity 2 --- та же схема EC 2+2.
+
+\input{gen/rustfs.tex}
+
+Данные перенёс Job \code{s3-migrate}: он читает бакет \code{hh-lake} из RustFS на хосте и пишет в RustFS кластера, сверяя md5 каждого
+объекта после записи. На томах подов видны четыре части \code{all\_vacancies.csv} по \ShardBytes~байт --- половина объекта на
+каждом диске: две части данных и две чётности.
+
+\input{gen/migrate.tex}
+
+\section{Параллельный расчёт по частям файла}
+
+Indexed Job \code{pairs-parts}: \code{completions: 8}, \code{parallelism: 4}. Под с индексом $i$ (переменная
+\code{JOB\_COMPLETION\_INDEX}) берёт байтовый диапазон $[i\cdot S/8,\ (i+1)\cdot S/8)$ и читает его из S3 через
+\code{GET Range}. Это та же функция \code{iter\_split\_lines} из ДЗ-3: строку на границе дочитывает часть, в которой строка
+началась. Счёт тоже тот же: \code{SkillsJob.map} с $k=1..3$. Частичные счётчики пишутся в \code{results/k8s/parallel/parts/}.
+\code{topologySpreadConstraints} разносит части по двум воркерам, \code{backoffLimitPerIndex: 1} даёт каждой части одну повторную
+попытку. После завершения Job отдельный Job \code{pairs-merge} складывает части и пишет CSV в формате ДЗ-3.
+
+\input{gen/parts.tex}
+
+\section{Планирование}
+
+\subsection{Ожидание при нехватке процессора}\label{sec:cpu}
+
+Фоновая задача \code{bg-cpu} --- три части по 1~CPU, каждая крутит расчёт своей части около 40~с (\code{HOLD\_SECONDS}).
+На batch-узле занято 3,1 из 4 CPU. Задание \code{pairs-wait} просит 2~CPU, свободно 0,9. Планировщик оставляет под в
+\code{Pending}: \code{Insufficient cpu} на batch-узле, на \code{hw5-worker} не подходит \code{nodeSelector}, на control-plane стоит
+taint. Вытеснять некого: у фоновых подов тот же приоритет 0. Под ждал \WaitSec~с и был назначен, как только части \code{bg-cpu} завершились.
+
+\input{gen/cpu.tex}
+
+\subsection{Вытеснение задачи с низким приоритетом}
+
+Два класса: \code{batch-low} (1000) и \code{batch-high} (100000). Задача \code{low-parts} класса \code{batch-low} --- три части по
+1~CPU по 45~с --- занимает batch-узел. Затем приходит \code{pairs-urgent} класса \code{batch-high} с заявкой 2~CPU. Одного
+вытесненного пода мало (свободно стало бы 1,9 CPU), поэтому планировщик выбрал две жертвы. Им проставлено условие
+\code{DisruptionTarget} с причиной \code{PreemptionByScheduler}, событие \code{Preempted by pod ... on node hw5-worker2},
+а \code{pairs-urgent} получил \code{nominatedNodeName} и запустился, когда жертвы завершились.
+
+По журналу наблюдения за подами: от создания \code{pairs-urgent} до его запуска прошло \UrgentStart~с, жертвы завершились
+через \VictimStop~с после отметки о вытеснении.
+
+У \code{low-parts} стоит \code{backoffLimit: 0}, но есть \code{podFailurePolicy} с правилом \code{Ignore} для \code{DisruptionTarget}.
+Поэтому вытеснение не считается неудачей, и Job не упал, а создал вытесненные индексы заново. Создал не сразу, а через
+\ReplaceDelay~с после завершения жертв. Правило \code{Ignore} снимает только счёт неудач, а задержку перед повторным созданием
+Job controller выдерживает всё равно: 10~с, удвоенные за каждый упавший под после последнего успешного, для двух подов --- около 20~с.
+Итог \code{low-parts} после слияния совпал с ДЗ-3.
+
+В первом прогоне вытесненные поды умирали ровно через 30~с --- \code{terminationGracePeriodSeconds} по умолчанию,
+и срочный под 30~с ждал в Pending. Python, запущенный как PID~1 в контейнере, не ставит обработчик
+SIGTERM, а ядро не доставляет первому процессу пространства PID сигналы без обработчика. В итоговой версии \code{k8s\_part.py}
+и \code{k8s\_run.py} ловят SIGTERM и сразу выходят.
+
+\input{gen/preempt.tex}
+
+\subsection{Квота пространства имён}\label{sec:quota}
+
+В \code{team-a} действует ResourceQuota: \code{requests.cpu} и \code{limits.cpu} по 2, память по 512Mi, не больше 6 подов.
+Квоту проверяет admission-плагин при создании пода. Под без requests/limits отклоняется (квота по этим ресурсам требует, чтобы они
+были указаны), под с \code{requests.cpu=3} --- тоже. Indexed Job \code{quota-parts} с \code{parallelism: 4} и 1~CPU на часть
+создал два пода, на остальные Job controller получил \code{exceeded quota} (событий \code{FailedCreate}: \QuotaFails).
+Он повторял создание, когда части завершались. Одновременно работало не больше \QuotaMax{} подов, все 8 частей посчитались,
+итог совпал с ДЗ-3.
+
+\input{gen/quota.tex}
+
+\input{answers.tex}
+
+\section{Итог}
+
+Все прогоны в кластере дали те же три CSV, что и ДЗ-3: одно задание с подобранным пределом памяти, 8 частей с параллелизмом 4,
+задание после ожидания CPU, срочное задание с вытеснением, вытесненная задача после перезапуска частей и расчёт под квотой.
+57 навыков, 1227 пар, 6630 троек, топ-10 пар одинаковый.
+
+\input{gen/summary.tex}
+
+\end{document}

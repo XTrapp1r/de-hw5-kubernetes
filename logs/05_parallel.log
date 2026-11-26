@@ -1,0 +1,194 @@
+
+# ===== Indexed Job: файл делится на 8 частей по байтам, 4 части считаются одновременно =====
+
+$ cat k8s/parallel/pairs-parts.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: pairs-parts
+  namespace: hw5
+spec:
+  completionMode: Indexed
+  completions: 8
+  parallelism: 4
+  backoffLimitPerIndex: 1
+  template:
+    metadata:
+      labels:
+        app: pairs-parts
+    spec:
+      restartPolicy: Never
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          nodeTaintsPolicy: Honor
+          labelSelector:
+            matchLabels:
+              app: pairs-parts
+      containers:
+        - name: part
+          image: hw5/skills:1.0
+          imagePullPolicy: Never
+          command: ["python", "src/k8s_part.py"]
+          envFrom:
+            - secretRef:
+                name: s3-creds
+          env:
+            - name: AWS_ENDPOINT_URL
+              value: http://rustfs.s3.svc.cluster.local:9000
+            - name: PARTS
+              value: "8"
+            - name: OUT
+              value: results/k8s/parallel/parts
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          resources:
+            requests:
+              cpu: 500m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 128Mi
+
+$ kubectl apply -f k8s/parallel/pairs-parts.yaml
+job.batch/pairs-parts created
+
+$ kubectl -n hw5 wait --for=condition=complete job/pairs-parts --timeout=300s
+job.batch/pairs-parts condition met
+
+$ python3 src/concurrency.py logs/05_parallel_watch.log pairs-parts
+максимум одновременно работавших подов pairs-parts*: 4 (впервые в 20:13:19.719, по журналу наблюдения logs/05_parallel_watch.log)
+
+$ kubectl -n hw5 get job pairs-parts -o wide
+NAME          STATUS     COMPLETIONS   DURATION   AGE   CONTAINERS   IMAGES           SELECTOR
+pairs-parts   Complete   8/8           8s         9s    part         hw5/skills:1.0   batch.kubernetes.io/controller-uid=31fa2af6-8a1f-4d91-a665-42086fb9d5d9
+
+$ kubectl -n hw5 get pods -l app=pairs-parts -o custom-columns='POD:.metadata.name,INDEX:.metadata.annotations.batch\.kubernetes\.io/job-completion-index,NODE:.spec.nodeName,STATUS:.status.containerStatuses[0].state.terminated.reason'
+POD                   INDEX   NODE          STATUS
+pairs-parts-0-gvshx   0       hw5-worker    Completed
+pairs-parts-1-7nl7w   1       hw5-worker2   Completed
+pairs-parts-2-8tjlw   2       hw5-worker    Completed
+pairs-parts-3-t86qt   3       hw5-worker2   Completed
+pairs-parts-4-mmptp   4       hw5-worker    Completed
+pairs-parts-5-rc494   5       hw5-worker2   Completed
+pairs-parts-6-gg2x5   6       hw5-worker    Completed
+pairs-parts-7-lfgv9   7       hw5-worker2   Completed
+
+$ times hw5 app=pairs-parts
+t=0: 20:13:18
+POD                                  PRIO NODE         создан назначен ожидание  старт  конец  ИТОГ
+pairs-parts-0-gvshx                     0 hw5-worker        0        0        0      1      2  Completed (exit 0)
+pairs-parts-1-7nl7w                     0 hw5-worker2       0        0        0      1      2  Completed (exit 0)
+pairs-parts-2-8tjlw                     0 hw5-worker        0        0        0      1      2  Completed (exit 0)
+pairs-parts-3-t86qt                     0 hw5-worker2       0        0        0      1      2  Completed (exit 0)
+pairs-parts-4-mmptp                     0 hw5-worker        3        3        0      4      5  Completed (exit 0)
+pairs-parts-5-rc494                     0 hw5-worker2       3        3        0      4      5  Completed (exit 0)
+pairs-parts-6-gg2x5                     0 hw5-worker        4        4        0      5      6  Completed (exit 0)
+pairs-parts-7-lfgv9                     0 hw5-worker2       4        4        0      5      6  Completed (exit 0)
+подов 8, завершённых 8
+
+$ podlogs hw5 app=pairs-parts pairs-parts
+### pairs-parts-0-gvshx
+часть 0/8: байты [0, 5917404) из 47339239, pairs-parts-0-gvshx узел hw5-worker, приоритет -
+часть 0: строк 8602, вакансий C/C++ 39, ключей 731, прочитано 5925596 байт за 2 GET, проходов 1, 0.41 с, пик памяти 48.3 MiB -> s3://hh-lake/results/k8s/parallel/parts/part-000.tsv
+### pairs-parts-1-7nl7w
+часть 1/8: байты [5917404, 11834809) из 47339239, pairs-parts-1-7nl7w узел hw5-worker2, приоритет -
+часть 1: строк 8508, вакансий C/C++ 107, ключей 1230, прочитано 5925598 байт за 2 GET, проходов 1, 0.438 с, пик памяти 49.0 MiB -> s3://hh-lake/results/k8s/parallel/parts/part-001.tsv
+### pairs-parts-2-8tjlw
+часть 2/8: байты [11834809, 17752214) из 47339239, pairs-parts-2-8tjlw узел hw5-worker, приоритет -
+часть 2: строк 8851, вакансий C/C++ 275, ключей 2570, прочитано 5925598 байт за 2 GET, проходов 1, 0.464 с, пик памяти 48.7 MiB -> s3://hh-lake/results/k8s/parallel/parts/part-002.tsv
+### pairs-parts-3-t86qt
+часть 3/8: байты [17752214, 23669619) из 47339239, pairs-parts-3-t86qt узел hw5-worker2, приоритет -
+часть 3: строк 9085, вакансий C/C++ 984, ключей 5965, прочитано 5925598 байт за 2 GET, проходов 1, 0.618 с, пик памяти 47.1 MiB -> s3://hh-lake/results/k8s/parallel/parts/part-003.tsv
+### pairs-parts-4-mmptp
+часть 4/8: байты [23669619, 29587024) из 47339239, pairs-parts-4-mmptp узел hw5-worker, приоритет -
+часть 4: строк 8904, вакансий C/C++ 129, ключей 1621, прочитано 5925598 байт за 2 GET, проходов 1, 0.399 с, пик памяти 48.7 MiB -> s3://hh-lake/results/k8s/parallel/parts/part-004.tsv
+### pairs-parts-5-rc494
+часть 5/8: байты [29587024, 35504429) из 47339239, pairs-parts-5-rc494 узел hw5-worker2, приоритет -
+часть 5: строк 8405, вакансий C/C++ 65, ключей 1056, прочитано 5925598 байт за 2 GET, проходов 1, 0.378 с, пик памяти 48.3 MiB -> s3://hh-lake/results/k8s/parallel/parts/part-005.tsv
+### pairs-parts-6-gg2x5
+часть 6/8: байты [35504429, 41421834) из 47339239, pairs-parts-6-gg2x5 узел hw5-worker, приоритет -
+часть 6: строк 8240, вакансий C/C++ 199, ключей 2139, прочитано 5925598 байт за 2 GET, проходов 1, 0.423 с, пик памяти 48.2 MiB -> s3://hh-lake/results/k8s/parallel/parts/part-006.tsv
+### pairs-parts-7-lfgv9
+часть 7/8: байты [41421834, 47339239) из 47339239, pairs-parts-7-lfgv9 узел hw5-worker2, приоритет -
+часть 7: строк 7989, вакансий C/C++ 17, ключей 163, прочитано 5917406 байт за 1 GET, проходов 1, 0.381 с, пик памяти 48.5 MiB -> s3://hh-lake/results/k8s/parallel/parts/part-007.tsv
+
+$ s3k8s s3 ls s3://hh-lake/results/k8s/parallel/parts/
+2026-11-26 20:13:20        253 part-000.json
+2026-11-26 20:13:20      34620 part-000.tsv
+2026-11-26 20:13:20        264 part-001.json
+2026-11-26 20:13:20      55422 part-001.tsv
+2026-11-26 20:13:19        264 part-002.json
+2026-11-26 20:13:19     120255 part-002.tsv
+2026-11-26 20:13:20        265 part-003.json
+2026-11-26 20:13:20     298831 part-003.tsv
+2026-11-26 20:13:22        264 part-004.json
+2026-11-26 20:13:22      75606 part-004.tsv
+2026-11-26 20:13:22        264 part-005.json
+2026-11-26 20:13:22      51341 part-005.tsv
+2026-11-26 20:13:23        264 part-006.json
+2026-11-26 20:13:23     108211 part-006.tsv
+2026-11-26 20:13:23        263 part-007.json
+2026-11-26 20:13:23       7526 part-007.tsv
+
+# ===== Слияние частей: Job pairs-merge (после завершения pairs-parts) =====
+
+$ kubectl apply -f k8s/parallel/pairs-merge.yaml
+job.batch/pairs-merge created
+
+$ kubectl -n hw5 wait --for=condition=complete job/pairs-merge --timeout=180s
+job.batch/pairs-merge condition met
+
+$ podlogs hw5 job-name=pairs-merge pairs-merge
+### pairs-merge-6489n
+часть 0: [0, 5917404) вакансий 39, ключей 731, pairs-parts-0-gvshx на hw5-worker, 0.41 с
+часть 1: [5917404, 11834809) вакансий 107, ключей 1230, pairs-parts-1-7nl7w на hw5-worker2, 0.438 с
+часть 2: [11834809, 17752214) вакансий 275, ключей 2570, pairs-parts-2-8tjlw на hw5-worker, 0.464 с
+часть 3: [17752214, 23669619) вакансий 984, ключей 5965, pairs-parts-3-t86qt на hw5-worker2, 0.618 с
+часть 4: [23669619, 29587024) вакансий 129, ключей 1621, pairs-parts-4-mmptp на hw5-worker, 0.399 с
+часть 5: [29587024, 35504429) вакансий 65, ключей 1056, pairs-parts-5-rc494 на hw5-worker2, 0.378 с
+часть 6: [35504429, 41421834) вакансий 199, ключей 2139, pairs-parts-6-gg2x5 на hw5-worker, 0.423 с
+часть 7: [41421834, 47339239) вакансий 17, ключей 163, pairs-parts-7-lfgv9 на hw5-worker2, 0.381 с
+частей 8, по узлам {'hw5-worker': 4, 'hw5-worker2': 4}; вакансий C/C++ 1815; разных навыков 57, пар 1227, троек 6630 -> s3://hh-lake/results/k8s/parallel/
+TOP-10 пар:
+TOP  1. C + C++: 424
+TOP  2. C++ + Linux: 386
+TOP  3. C++ + Алгоритмы и структуры данных: 258
+TOP  4. C++ + Qt: 223
+TOP  5. C++ + Многопоточность: 188
+TOP  6. C++ + Архитектура ПО: 187
+TOP  7. C + Linux: 186
+TOP  8. C++ + STL: 182
+TOP  9. C++ + Оптимизация производительности: 170
+TOP 10. C++ + Сети TCP/IP: 168
+
+$ fetch s3k8s results/k8s/parallel parallel
+total 784
+-rw-r--r--@ 1 admin  staff   45282 Nov 26 20:13 pairs_k2.csv
+-rw-r--r--@ 1 admin  staff    1178 Nov 26 20:13 skills_k1.csv
+-rw-r--r--@ 1 admin  staff  346127 Nov 26 20:13 triples_k3.csv
+
+$ python3 src/compare.py ../hw3/results/mapreduce results/parallel
+results/parallel/skills_k1.csv             строк    57  md5 ba8cd64cb8d43fc055564ae9d3235127  СОВПАДАЕТ с ../hw3/results/mapreduce/skills_k1.csv
+results/parallel/pairs_k2.csv              строк  1227  md5 371b9244114b55993c0b8673787cc1fc  СОВПАДАЕТ с ../hw3/results/mapreduce/pairs_k2.csv
+results/parallel/triples_k3.csv            строк  6630  md5 4bdf614b7fdc692ca69e533b5fb5cb94  СОВПАДАЕТ с ../hw3/results/mapreduce/triples_k3.csv
+
+Топ-10 пар: ../hw3/results/mapreduce | results/parallel
+ 1. C + C++: 424 | 424  =
+ 2. C++ + Linux: 386 | 386  =
+ 3. C++ + Алгоритмы и структуры данных: 258 | 258  =
+ 4. C++ + Qt: 223 | 223  =
+ 5. C++ + Многопоточность: 188 | 188  =
+ 6. C++ + Архитектура ПО: 187 | 187  =
+ 7. C + Linux: 186 | 186  =
+ 8. C++ + STL: 182 | 182  =
+ 9. C++ + Оптимизация производительности: 170 | 170  =
+10. C++ + Сети TCP/IP: 168 | 168  =
+ИТОГ: все файлы побайтно совпадают с ДЗ-3

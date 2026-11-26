@@ -1,0 +1,245 @@
+
+# ===== RustFS в кластере: StatefulSet из 4 подов, у каждого свой PVC (как 4 диска ДЗ-2) =====
+
+$ cat k8s/s3/rustfs.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: rustfs-hl
+  namespace: s3
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: rustfs
+  ports:
+    - name: s3
+      port: 9000
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rustfs
+  namespace: s3
+spec:
+  selector:
+    app: rustfs
+  ports:
+    - name: s3
+      port: 9000
+    - name: console
+      port: 9001
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rustfs
+  namespace: s3
+spec:
+  serviceName: rustfs-hl
+  replicas: 4
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app: rustfs
+  template:
+    metadata:
+      labels:
+        app: rustfs
+    spec:
+      nodeSelector:
+        hw5/pool: data
+      containers:
+        - name: rustfs
+          image: rustfs/rustfs:1.0.1
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - secretRef:
+                name: rustfs-creds
+          env:
+            - name: RUSTFS_VOLUMES
+              value: http://rustfs-{0...3}.rustfs-hl.s3.svc.cluster.local:9000/data
+            - name: RUSTFS_ADDRESS
+              value: ":9000"
+            - name: RUSTFS_CONSOLE_ENABLE
+              value: "true"
+            - name: RUSTFS_CONSOLE_ADDRESS
+              value: ":9001"
+            - name: RUSTFS_OBS_LOG_DIRECTORY
+              value: ""
+            - name: RUSTFS_OBS_ENVIRONMENT
+              value: development
+            - name: RUSTFS_OBS_LOGGER_LEVEL
+              value: info
+          ports:
+            - name: s3
+              containerPort: 9000
+            - name: console
+              containerPort: 9001
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 9000
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: standard
+        resources:
+          requests:
+            storage: 2Gi
+
+$ kubectl apply -f k8s/s3/rustfs.yaml
+service/rustfs-hl created
+service/rustfs created
+statefulset.apps/rustfs created
+
+$ kubectl -n s3 rollout status sts/rustfs --timeout=300s
+Waiting for 4 pods to be ready...
+Waiting for 3 pods to be ready...
+Waiting for 2 pods to be ready...
+Waiting for 1 pods to be ready...
+partitioned roll out complete: 4 new pods have been updated...
+
+$ kubectl -n s3 get sts,pods,svc,pvc -o wide
+NAME                      READY   AGE   CONTAINERS   IMAGES
+statefulset.apps/rustfs   4/4     63s   rustfs       rustfs/rustfs:1.0.1
+
+NAME           READY   STATUS    RESTARTS   AGE   IP           NODE         NOMINATED NODE   READINESS GATES
+pod/rustfs-0   1/1     Running   0          63s   10.244.2.8   hw5-worker   <none>           <none>
+pod/rustfs-1   1/1     Running   0          63s   10.244.2.7   hw5-worker   <none>           <none>
+pod/rustfs-2   1/1     Running   0          63s   10.244.2.6   hw5-worker   <none>           <none>
+pod/rustfs-3   1/1     Running   0          63s   10.244.2.9   hw5-worker   <none>           <none>
+
+NAME                TYPE        CLUSTER-IP      EXTERNAL-IP   PORT(S)             AGE   SELECTOR
+service/rustfs      ClusterIP   10.96.168.178   <none>        9000/TCP,9001/TCP   63s   app=rustfs
+service/rustfs-hl   ClusterIP   None            <none>        9000/TCP            63s   app=rustfs
+
+NAME                                  STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE   VOLUMEMODE
+persistentvolumeclaim/data-rustfs-0   Bound    pvc-c74b15e3-0ead-45dc-9e46-283a779eb4f3   2Gi        RWO            standard       <unset>                 63s   Filesystem
+persistentvolumeclaim/data-rustfs-1   Bound    pvc-b7084ccc-3d60-46c9-b136-7f5bead04528   2Gi        RWO            standard       <unset>                 63s   Filesystem
+persistentvolumeclaim/data-rustfs-2   Bound    pvc-b7160e30-0cf8-44e7-9564-ff278da9d77f   2Gi        RWO            standard       <unset>                 63s   Filesystem
+persistentvolumeclaim/data-rustfs-3   Bound    pvc-e66863d1-0b6b-48bf-9214-b718daa1c0c2   2Gi        RWO            standard       <unset>                 63s   Filesystem
+
+$ kubectl get pv -o custom-columns='PV:.metadata.name,CLAIM:.spec.claimRef.name,SIZE:.spec.capacity.storage,NODE:.spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[0].values[0],PATH:.spec.hostPath.path'
+PV                                         CLAIM           SIZE   NODE         PATH
+pvc-b7084ccc-3d60-46c9-b136-7f5bead04528   data-rustfs-1   2Gi    hw5-worker   /var/local-path-provisioner/pvc-b7084ccc-3d60-46c9-b136-7f5bead04528_s3_data-rustfs-1
+pvc-b7160e30-0cf8-44e7-9564-ff278da9d77f   data-rustfs-2   2Gi    hw5-worker   /var/local-path-provisioner/pvc-b7160e30-0cf8-44e7-9564-ff278da9d77f_s3_data-rustfs-2
+pvc-c74b15e3-0ead-45dc-9e46-283a779eb4f3   data-rustfs-0   2Gi    hw5-worker   /var/local-path-provisioner/pvc-c74b15e3-0ead-45dc-9e46-283a779eb4f3_s3_data-rustfs-0
+pvc-e66863d1-0b6b-48bf-9214-b718daa1c0c2   data-rustfs-3   2Gi    hw5-worker   /var/local-path-provisioner/pvc-e66863d1-0b6b-48bf-9214-b718daa1c0c2_s3_data-rustfs-3
+
+$ kubectl -n s3 logs rustfs-0 | grep -oE '"message":"Disk [^,]* is online"' | sort -u
+
+$ rfs_admin_k8s info | python3 src/rfs_info.py
+mode=online backend=Erasure sets=[1] drives/set=[4] parity STANDARD=2 -> EC 2+2; online=4 offline=0
+buckets=0 objects=0 usage=0 bytes
+  rustfs-0.rustfs-hl.s3.svc.cluster.local:9000   online  http://rustfs-0.rustfs-hl.s3.svc.cluster.local:9000/data   ok   used 34041.6 MiB
+  rustfs-1.rustfs-hl.s3.svc.cluster.local:9000   online  http://rustfs-1.rustfs-hl.s3.svc.cluster.local:9000/data   ok   used 34041.6 MiB
+  rustfs-2.rustfs-hl.s3.svc.cluster.local:9000   online  http://rustfs-2.rustfs-hl.s3.svc.cluster.local:9000/data   ok   used 34041.6 MiB
+  rustfs-3.rustfs-hl.s3.svc.cluster.local:9000   online  http://rustfs-3.rustfs-hl.s3.svc.cluster.local:9000/data   ok   used 34041.6 MiB
+
+# ===== Перенос данных из RustFS ДЗ-2 (хост) в RustFS кластера: Job s3-migrate =====
+
+$ cat k8s/s3/migrate-job.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: s3-migrate
+  namespace: hw5
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: hw5/skills:1.0
+          imagePullPolicy: Never
+          command: ["python", "src/s3_migrate.py"]
+          envFrom:
+            - secretRef:
+                name: s3-creds
+          env:
+            - name: SRC_ENDPOINT
+              value: http://host.docker.internal:9000
+            - name: DST_ENDPOINT
+              value: http://rustfs.s3.svc.cluster.local:9000
+            - name: BUCKET
+              value: hh-lake
+            - name: PREFIXES
+              value: raw/ ref/ results/mapreduce/ results/duckdb/
+          resources:
+            requests:
+              cpu: 500m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 256Mi
+
+$ kubectl apply -f k8s/s3/migrate-job.yaml
+job.batch/s3-migrate created
+
+$ kubectl -n hw5 wait --for=condition=complete job/s3-migrate --timeout=300s
+job.batch/s3-migrate condition met
+
+$ podlogs hw5 job-name=s3-migrate s3-migrate
+### s3-migrate-8b4gg
+источник http://host.docker.internal:9000 -> приёмник http://rustfs.s3.svc.cluster.local:9000, бакет hh-lake, префиксы ['raw/', 'ref/', 'results/mapreduce/', 'results/duckdb/']
+создан бакет hh-lake
+raw/hh/all_vacancies.csv: 47339239 байт md5 83b5e226a6077e03444a6f42601ebf83 -> 83b5e226a6077e03444a6f42601ebf83 OK
+ref/skills.csv: 5089 байт md5 11f4b63e3f71d40049ca101e2501fc0d -> 11f4b63e3f71d40049ca101e2501fc0d OK
+results/mapreduce/_SUCCESS: 0 байт md5 d41d8cd98f00b204e9800998ecf8427e -> d41d8cd98f00b204e9800998ecf8427e OK
+results/mapreduce/_manifest.json: 2120 байт md5 447e41f5bdfa51349f18d29dd3e6d6ed -> 447e41f5bdfa51349f18d29dd3e6d6ed OK
+results/mapreduce/pairs_k2.csv: 45282 байт md5 371b9244114b55993c0b8673787cc1fc -> 371b9244114b55993c0b8673787cc1fc OK
+results/mapreduce/skills_k1.csv: 1178 байт md5 ba8cd64cb8d43fc055564ae9d3235127 -> ba8cd64cb8d43fc055564ae9d3235127 OK
+results/mapreduce/triples_k3.csv: 346127 байт md5 4bdf614b7fdc692ca69e533b5fb5cb94 -> 4bdf614b7fdc692ca69e533b5fb5cb94 OK
+results/duckdb/pairs_k2.csv: 45384 байт md5 d2b7ac446e245bd79489c23ace889c6e -> d2b7ac446e245bd79489c23ace889c6e OK
+results/duckdb/skills_k1.csv: 1180 байт md5 89de503f53679a65be9beaf6a578b1f6 -> 89de503f53679a65be9beaf6a578b1f6 OK
+results/duckdb/triples_k3.csv: 346711 байт md5 7909f83dbc1331f620237cb111954915 -> 7909f83dbc1331f620237cb111954915 OK
+перенесено 48132310 байт
+
+$ s3k8s s3 ls s3://hh-lake --recursive --human-readable --summarize
+2026-11-26 20:13:08   45.1 MiB raw/hh/all_vacancies.csv
+2026-11-26 20:13:08    5.0 KiB ref/skills.csv
+2026-11-26 20:13:08   44.3 KiB results/duckdb/pairs_k2.csv
+2026-11-26 20:13:08    1.2 KiB results/duckdb/skills_k1.csv
+2026-11-26 20:13:08  338.6 KiB results/duckdb/triples_k3.csv
+2026-11-26 20:13:08    0 Bytes results/mapreduce/_SUCCESS
+2026-11-26 20:13:08    2.1 KiB results/mapreduce/_manifest.json
+2026-11-26 20:13:08   44.2 KiB results/mapreduce/pairs_k2.csv
+2026-11-26 20:13:08    1.2 KiB results/mapreduce/skills_k1.csv
+2026-11-26 20:13:08  338.0 KiB results/mapreduce/triples_k3.csv
+
+Total Objects: 10
+   Total Size: 45.9 MiB
+
+$ for k in raw/hh/all_vacancies.csv ref/skills.csv; do echo "$k host: $(s3host s3api head-object --bucket hh-lake --key $k --query '[ContentLength,ETag]' --output text)  k8s: $(s3k8s s3api head-object --bucket hh-lake --key $k --query '[ContentLength,ETag]' --output text)"; done
+raw/hh/all_vacancies.csv host: 47339239	"83b5e226a6077e03444a6f42601ebf83"  k8s: 47339239	"83b5e226a6077e03444a6f42601ebf83"
+ref/skills.csv host: 5089	"11f4b63e3f71d40049ca101e2501fc0d"  k8s: 5089	"11f4b63e3f71d40049ca101e2501fc0d"
+
+$ rfs_admin_k8s info | python3 src/rfs_info.py
+mode=online backend=Erasure sets=[1] drives/set=[4] parity STANDARD=2 -> EC 2+2; online=4 offline=0
+buckets=1 objects=0 usage=0 bytes
+  rustfs-0.rustfs-hl.s3.svc.cluster.local:9000   online  http://rustfs-0.rustfs-hl.s3.svc.cluster.local:9000/data   ok   used 34134.8 MiB
+  rustfs-1.rustfs-hl.s3.svc.cluster.local:9000   online  http://rustfs-1.rustfs-hl.s3.svc.cluster.local:9000/data   ok   used 34134.8 MiB
+  rustfs-2.rustfs-hl.s3.svc.cluster.local:9000   online  http://rustfs-2.rustfs-hl.s3.svc.cluster.local:9000/data   ok   used 34134.8 MiB
+  rustfs-3.rustfs-hl.s3.svc.cluster.local:9000   online  http://rustfs-3.rustfs-hl.s3.svc.cluster.local:9000/data   ok   used 34134.8 MiB
+
+# ===== Части объекта all_vacancies.csv на томах подов (EC 2+2: 2 части данных + 2 чётности) =====
+
+$ docker exec hw5-worker sh -c 'ls -l /var/local-path-provisioner/*/hh-lake/raw/hh/all_vacancies.csv/*/part.1' | awk '{print $5, $9}'
+23671092 /var/local-path-provisioner/pvc-b7084ccc-3d60-46c9-b136-7f5bead04528_s3_data-rustfs-1/hh-lake/raw/hh/all_vacancies.csv/88728966-5906-4ac2-9160-65bed02eb579/part.1
+23671092 /var/local-path-provisioner/pvc-b7160e30-0cf8-44e7-9564-ff278da9d77f_s3_data-rustfs-2/hh-lake/raw/hh/all_vacancies.csv/88728966-5906-4ac2-9160-65bed02eb579/part.1
+23671092 /var/local-path-provisioner/pvc-c74b15e3-0ead-45dc-9e46-283a779eb4f3_s3_data-rustfs-0/hh-lake/raw/hh/all_vacancies.csv/88728966-5906-4ac2-9160-65bed02eb579/part.1
+23671092 /var/local-path-provisioner/pvc-e66863d1-0b6b-48bf-9214-b718daa1c0c2_s3_data-rustfs-3/hh-lake/raw/hh/all_vacancies.csv/88728966-5906-4ac2-9160-65bed02eb579/part.1

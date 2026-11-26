@@ -1,0 +1,9 @@
+### pairs-sweep-80-smzzz
+pod pairs-sweep-80-smzzz узел hw5-worker2: requests cpu=2000m memory=80Mi, limits cpu=4000m memory=80Mi; cgroup memory.max=80.0 MiB, memory.oom.group=1, cpu.max=400000 100000
+[mem   0.0s] current=10.2 MiB anon=9.1 MiB file=0.0 MiB
+[mem   0.1s] current=26.1 MiB anon=25.0 MiB file=0.0 MiB
+[mem   0.2s] current=33.2 MiB anon=31.6 MiB file=0.0 MiB
+[mem   0.3s] current=39.2 MiB anon=37.8 MiB file=0.0 MiB
+вход s3://hh-lake/raw/hh/all_vacancies.csv: 47339239 байт; словарь: 57 навыков; impl=v2
+сплитов M=12 по 4 МБ, редьюсеров R=4, воркеров W=4
+[mem   0.4s] current=79.5 MiB anon=75.2 MiB file=0.0 MiB

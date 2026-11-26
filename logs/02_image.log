@@ -1,0 +1,145 @@
+
+# ===== Код расчёта из ДЗ-3 без изменений =====
+
+$ md5 -r src/mrlib.py src/mr_skills.py ../hw3/src/mrlib.py ../hw3/src/mr_skills.py
+ede76869a0f898b302365d2776e468db src/mrlib.py
+be9706d7519e030b5364aa481dd2b411 src/mr_skills.py
+ede76869a0f898b302365d2776e468db ../hw3/src/mrlib.py
+be9706d7519e030b5364aa481dd2b411 ../hw3/src/mr_skills.py
+
+$ diff -s src/mr_skills.py ../hw3/src/mr_skills.py; diff -s src/mrlib.py ../hw3/src/mrlib.py
+Files src/mr_skills.py and ../hw3/src/mr_skills.py are identical
+Files src/mrlib.py and ../hw3/src/mrlib.py are identical
+
+# ===== Dockerfile и сборка =====
+
+$ cat Dockerfile .dockerignore requirements.txt
+FROM python:3.14-slim
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir --no-compile -r requirements.txt
+COPY src/ src/
+RUN mkdir work results && chown 1000:1000 work results
+USER 1000:1000
+CMD ["python", "src/k8s_run.py"]
+*
+!requirements.txt
+!src/mrlib.py
+!src/mr_skills.py
+!src/k8s_run.py
+!src/k8s_part.py
+!src/k8s_merge.py
+!src/s3_migrate.py
+boto3==1.43.115
+botocore==1.43.115
+s3transfer==0.19.3
+jmespath==1.1.0
+python-dateutil==2.9.0.post0
+six==1.17.0
+urllib3==2.8.0
+
+$ docker build --no-cache --progress=plain -t hw5/skills:1.0 . 2>&1 | grep -vE '^#[0-9]+ (sha256|extracting|resolve|transferring|\[auth\])'
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/python:3.14-slim
+#2 DONE 0.0s
+
+#3 [internal] load .dockerignore
+#3 DONE 0.0s
+
+#4 [1/6] FROM docker.io/library/python:3.14-slim@sha256:22eafb370920ad8b429e0aec3fff433e0669968519f5d60469d83729c138b28b
+#4 DONE 0.0s
+
+#5 [2/6] WORKDIR /app
+#5 CACHED
+
+#6 [internal] load build context
+#6 DONE 0.0s
+
+#7 [3/6] COPY requirements.txt .
+#7 DONE 0.0s
+
+#8 [4/6] RUN pip install --no-cache-dir --no-compile -r requirements.txt
+#8 8.168 Collecting boto3==1.43.115 (from -r requirements.txt (line 1))
+#8 11.87   Downloading boto3-1.43.115-py3-none-any.whl.metadata (6.6 kB)
+#8 12.24 Collecting botocore==1.43.115 (from -r requirements.txt (line 2))
+#8 12.31   Downloading botocore-1.43.115-py3-none-any.whl.metadata (5.6 kB)
+#8 12.42 Collecting s3transfer==0.19.3 (from -r requirements.txt (line 3))
+#8 12.49   Downloading s3transfer-0.19.3-py3-none-any.whl.metadata (1.7 kB)
+#8 12.58 Collecting jmespath==1.1.0 (from -r requirements.txt (line 4))
+#8 12.66   Downloading jmespath-1.1.0-py3-none-any.whl.metadata (7.6 kB)
+#8 12.76 Collecting python-dateutil==2.9.0.post0 (from -r requirements.txt (line 5))
+#8 12.83   Downloading python_dateutil-2.9.0.post0-py2.py3-none-any.whl.metadata (8.4 kB)
+#8 12.92 Collecting six==1.17.0 (from -r requirements.txt (line 6))
+#8 13.00   Downloading six-1.17.0-py2.py3-none-any.whl.metadata (1.7 kB)
+#8 13.10 Collecting urllib3==2.8.0 (from -r requirements.txt (line 7))
+#8 13.20   Downloading urllib3-2.8.0-py3-none-any.whl.metadata (7.4 kB)
+#8 13.32 Downloading boto3-1.43.115-py3-none-any.whl (140 kB)
+#8 13.51 Downloading botocore-1.43.115-py3-none-any.whl (16.1 MB)
+#8 19.69    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 16.1/16.1 MB 2.6 MB/s  0:00:06
+#8 19.76 Downloading s3transfer-0.19.3-py3-none-any.whl (90 kB)
+#8 19.87 Downloading jmespath-1.1.0-py3-none-any.whl (20 kB)
+#8 19.95 Downloading python_dateutil-2.9.0.post0-py2.py3-none-any.whl (229 kB)
+#8 20.16 Downloading urllib3-2.8.0-py3-none-any.whl (135 kB)
+#8 20.33 Downloading six-1.17.0-py2.py3-none-any.whl (11 kB)
+#8 20.41 Installing collected packages: urllib3, six, jmespath, python-dateutil, botocore, s3transfer, boto3
+#8 20.54 
+#8 20.54 Successfully installed boto3-1.43.115 botocore-1.43.115 jmespath-1.1.0 python-dateutil-2.9.0.post0 s3transfer-0.19.3 six-1.17.0 urllib3-2.8.0
+#8 20.54 WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager, possibly rendering your system unusable. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to suppress this warning.
+#8 20.54 
+#8 20.54 [notice] A new release of pip is available: 26.2.2 -> 26.3
+#8 20.54 [notice] To update, run: pip install --upgrade pip
+#8 DONE 20.7s
+
+#9 [5/6] COPY src/ src/
+#9 DONE 0.0s
+
+#10 [6/6] RUN mkdir work results && chown 1000:1000 work results
+#10 DONE 0.2s
+
+#11 exporting to image
+#11 exporting layers
+#11 exporting layers 0.4s done
+#11 exporting manifest sha256:53f5d86bac5cff3f3fd16fabcaaf20038c17c8cdeab6620ed300fdf2ed5a0f23 done
+#11 exporting config sha256:ff361920262f5aacafbc7f44b222f6eb58e4792e2858e616e437317e496d46bd done
+#11 exporting attestation manifest sha256:1c7504c514fb22c02acfd2a8ee48d69ea0fac153ce20919b2d312122afebe800 done
+#11 exporting manifest list sha256:3da3f90a9868e79839f96125c739e2c04ddad9b516c52564429806663a31d2fb done
+#11 naming to docker.io/hw5/skills:1.0 done
+#11 unpacking to docker.io/hw5/skills:1.0
+#11 unpacking to docker.io/hw5/skills:1.0 0.2s done
+#11 DONE 0.6s
+
+$ docker images hw5/skills
+IMAGE            ID             DISK USAGE   CONTENT SIZE   EXTRA
+hw5/skills:1.0   3da3f90a9868        253MB         60.1MB        
+
+$ docker image inspect hw5/skills:1.0 --format 'id {{.Id}} arch {{.Architecture}} user {{.Config.User}} cmd {{.Config.Cmd}}'
+id sha256:3da3f90a9868e79839f96125c739e2c04ddad9b516c52564429806663a31d2fb arch arm64 user 1000:1000 cmd [python src/k8s_run.py]
+
+$ docker run --rm hw5/skills:1.0 python -c 'import sys, boto3; print("python", sys.version.split()[0], "boto3", boto3.__version__)'
+python 3.14.10 boto3 1.43.115
+
+$ docker run --rm hw5/skills:1.0 ls -l src
+total 40
+-rw-r--r-- 1 root root  1876 Nov 26 16:21 k8s_merge.py
+-rw-r--r-- 1 root root  3185 Nov 26 16:51 k8s_part.py
+-rw-r--r-- 1 root root  2406 Nov 26 16:56 k8s_run.py
+-rw-r--r-- 1 root root 10467 Nov 26 16:16 mr_skills.py
+-rw-r--r-- 1 root root 10405 Nov 26 16:16 mrlib.py
+-rw-r--r-- 1 root root  1663 Nov 26 16:22 s3_migrate.py
+
+# ===== Загрузка образа в узлы kind =====
+
+$ kind load docker-image hw5/skills:1.0 --name hw5
+Image: "hw5/skills:1.0" with ID "sha256:3da3f90a9868e79839f96125c739e2c04ddad9b516c52564429806663a31d2fb" not yet present on node "hw5-control-plane", loading...
+Image: "hw5/skills:1.0" with ID "sha256:3da3f90a9868e79839f96125c739e2c04ddad9b516c52564429806663a31d2fb" not yet present on node "hw5-worker", loading...
+Image: "hw5/skills:1.0" with ID "sha256:3da3f90a9868e79839f96125c739e2c04ddad9b516c52564429806663a31d2fb" not yet present on node "hw5-worker2", loading...
+
+$ for n in hw5-control-plane hw5-worker hw5-worker2; do echo "$n: $(docker exec $n crictl images | grep hw5/skills)"; done
+hw5-control-plane: docker.io/hw5/skills                            1.0                  ff361920262f5       60.1MB
+hw5-worker: docker.io/hw5/skills                            1.0                  ff361920262f5       60.1MB
+hw5-worker2: docker.io/hw5/skills                            1.0                  ff361920262f5       60.1MB

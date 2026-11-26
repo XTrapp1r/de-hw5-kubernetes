@@ -1,0 +1,18 @@
+\begin{Verbatim}
+$ kubectl get nodes -o custom-columns='NODE:.metadata.name,POOL:.metadata.labels.hw5/pool,CPU:.status.capacity.cpu,CPU_ALLOC:.status.allocatable.cpu,MEM:.status.capacity.memory,MEM_ALLOC:.status.allocatable.memory,TAINTS:.spec.taints[*].effect'
+NODE                POOL     CPU   CPU_ALLOC   MEM         MEM_ALLOC   TAINTS
+hw5-control-plane   <none>   18    18          8124232Ki   8124232Ki   NoSchedule
+hw5-worker          data     18    18          8124232Ki   8124232Ki   <none>
+hw5-worker2         batch    18    4           8124232Ki   8124232Ki   <none>
+$ docker exec hw5-worker2 cat /var/lib/kubelet/kubeadm-flags.env
+KUBELET_KUBEADM_ARGS="--node-ip=172.19.0.2 --provider-id=kind://docker/hw5/hw5-worker2 --node-labels=hw5/pool=batch --system-reserved=cpu=14"
+$ kubectl describe node hw5-worker2 | sed -n '/^Allocatable:/,/^  pods:/p; /^Allocated resources:/,/^  memory /p'
+Allocatable:
+  cpu:                4
+  memory:             8124232Ki
+  pods:               110
+Allocated resources:
+  Resource           Requests   Limits
+  cpu                100m (2%)  0 (0%)
+  memory             50Mi (0%)  0 (0%)
+\end{Verbatim}

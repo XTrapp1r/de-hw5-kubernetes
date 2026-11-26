@@ -1,0 +1,8 @@
+*
+!requirements.txt
+!src/mrlib.py
+!src/mr_skills.py
+!src/k8s_run.py
+!src/k8s_part.py
+!src/k8s_merge.py
+!src/s3_migrate.py

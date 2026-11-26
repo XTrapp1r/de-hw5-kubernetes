@@ -1,0 +1,372 @@
+
+# ===== Квота пространства имён team-a =====
+
+$ cat k8s/quota/quota.yaml
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: team-a-quota
+  namespace: team-a
+spec:
+  hard:
+    requests.cpu: "2"
+    limits.cpu: "2"
+    requests.memory: 512Mi
+    limits.memory: 512Mi
+    pods: "6"
+
+$ kubectl apply -f k8s/quota/quota.yaml
+resourcequota/team-a-quota created
+
+$ kubectl -n team-a describe resourcequota team-a-quota
+Name:            team-a-quota
+Namespace:       team-a
+Resource         Used  Hard
+--------         ----  ----
+limits.cpu       0     2
+limits.memory    0     512Mi
+pods             0     6
+requests.cpu     0     2
+requests.memory  0     512Mi
+
+# ===== Под без requests/limits =====
+
+$ kubectl apply -f k8s/quota/pod-no-limits.yaml
+Error from server (Forbidden): error when creating "k8s/quota/pod-no-limits.yaml": pods "no-limits" is forbidden: failed quota: team-a-quota: must specify limits.cpu for: pairs; limits.memory for: pairs; requests.cpu for: pairs; requests.memory for: pairs
+[exit code 1]
+
+# ===== Под с requests cpu=3 при квоте 2 =====
+
+$ kubectl apply -f k8s/quota/pod-too-big.yaml
+Error from server (Forbidden): error when creating "k8s/quota/pod-too-big.yaml": pods "too-big" is forbidden: exceeded quota: team-a-quota, requested: limits.cpu=3,requests.cpu=3, used: limits.cpu=0,requests.cpu=0, limited: limits.cpu=2,requests.cpu=2
+[exit code 1]
+
+# ===== Indexed Job quota-parts: 8 частей, parallelism 4, по 1 CPU, но квота requests.cpu=2 =====
+
+$ grep -E 'completions|parallelism|cpu:|memory:' k8s/quota/parts.yaml
+  completions: 8
+  parallelism: 4
+              cpu: "1"
+              memory: 128Mi
+              cpu: "1"
+              memory: 128Mi
+
+$ kubectl apply -f k8s/quota/parts.yaml
+job.batch/quota-parts created
+
+$ kubectl -n team-a get pods -o wide
+NAME                  READY   STATUS    RESTARTS   AGE   IP            NODE         NOMINATED NODE   READINESS GATES
+quota-parts-0-c9lgk   1/1     Running   0          4s    10.244.2.15   hw5-worker   <none>           <none>
+quota-parts-2-56pq5   1/1     Running   0          4s    10.244.2.16   hw5-worker   <none>           <none>
+
+$ kubectl -n team-a describe resourcequota team-a-quota
+Name:            team-a-quota
+Namespace:       team-a
+Resource         Used   Hard
+--------         ----   ----
+limits.cpu       2      2
+limits.memory    256Mi  512Mi
+pods             2      6
+requests.cpu     2      2
+requests.memory  256Mi  512Mi
+
+$ kubectl -n team-a describe job quota-parts | sed -n '/^Parallelism/,/^Pod Template/p; /^Events:/,$p'
+Parallelism:        4
+Completions:        8
+Completion Mode:    Indexed
+Suspend:            false
+Backoff Limit:      2147483647
+Start Time:         Thu, 26 Nov 2026 20:15:56 +0300
+Pods Statuses:      2 Active (2 Ready) / 0 Succeeded / 0 Failed
+Completed Indexes:  <none>
+Pod Template:
+Events:
+  Type     Reason            Age   From            Message
+  ----     ------            ----  ----            -------
+  Normal   SuccessfulCreate  4s    job-controller  Created pod: quota-parts-0-c9lgk
+  Warning  FailedCreate      4s    job-controller  Error creating: pods "quota-parts-1-5vjfg" is forbidden: exceeded quota: team-a-quota, requested: limits.cpu=1,requests.cpu=1, used: limits.cpu=2,requests.cpu=2, limited: limits.cpu=2,requests.cpu=2
+  Normal   SuccessfulCreate  4s    job-controller  Created pod: quota-parts-2-56pq5
+  Warning  FailedCreate      3s    job-controller  Error creating: pods "quota-parts-1-94npt" is forbidden: exceeded quota: team-a-quota, requested: limits.cpu=1,requests.cpu=1, used: limits.cpu=2,requests.cpu=2, limited: limits.cpu=2,requests.cpu=2
+  Warning  FailedCreate      2s    job-controller  Error creating: pods "quota-parts-1-f4s72" is forbidden: exceeded quota: team-a-quota, requested: limits.cpu=1,requests.cpu=1, used: limits.cpu=2,requests.cpu=2, limited: limits.cpu=2,requests.cpu=2
+
+$ kubectl -n team-a wait --for=condition=complete job/quota-parts --timeout=300s
+job.batch/quota-parts condition met
+
+$ python3 src/concurrency.py logs/08_quota_watch.log quota-parts
+максимум одновременно работавших подов quota-parts*: 2 (впервые в 20:15:57.032, по журналу наблюдения logs/08_quota_watch.log)
+
+$ kubectl -n team-a get events --field-selector reason=FailedCreate -o custom-columns='TIME:.lastTimestamp,COUNT:.count,MESSAGE:.message' | head -4
+TIME                   COUNT   MESSAGE
+2026-11-26T17:15:56Z   1       Error creating: pods "quota-parts-1-5vjfg" is forbidden: exceeded quota: team-a-quota, requested: limits.cpu=1,requests.cpu=1, used: limits.cpu=2,requests.cpu=2, limited: limits.cpu=2,requests.cpu=2
+2026-11-26T17:15:57Z   1       Error creating: pods "quota-parts-1-94npt" is forbidden: exceeded quota: team-a-quota, requested: limits.cpu=1,requests.cpu=1, used: limits.cpu=2,requests.cpu=2, limited: limits.cpu=2,requests.cpu=2
+2026-11-26T17:15:58Z   1       Error creating: pods "quota-parts-1-f4s72" is forbidden: exceeded quota: team-a-quota, requested: limits.cpu=1,requests.cpu=1, used: limits.cpu=2,requests.cpu=2, limited: limits.cpu=2,requests.cpu=2
+
+$ kubectl -n team-a get events --field-selector reason=FailedCreate -o jsonpath='{range .items[*]}{.count}{"\n"}{end}' | awk '{s+=$1} END {print "отказов создания пода (FailedCreate):", s}'
+отказов создания пода (FailedCreate): 13
+
+$ times team-a app=quota-parts
+t=0: 20:15:56
+POD                                  PRIO NODE         создан назначен ожидание  старт  конец  ИТОГ
+quota-parts-0-c9lgk                     0 hw5-worker        0        0        0      1      7  Completed (exit 0)
+quota-parts-2-56pq5                     0 hw5-worker        0        0        0      1      7  Completed (exit 0)
+quota-parts-1-r4w56                     0 hw5-worker        9        9        0     10     16  Completed (exit 0)
+quota-parts-4-sg5wt                     0 hw5-worker        9        9        0     10     16  Completed (exit 0)
+quota-parts-3-rmt8r                     0 hw5-worker       18       18        0     19     25  Completed (exit 0)
+quota-parts-5-qqhch                     0 hw5-worker       18       18        0     19     25  Completed (exit 0)
+quota-parts-6-4pqlh                     0 hw5-worker       27       27        0     28     34  Completed (exit 0)
+quota-parts-7-wh2q8                     0 hw5-worker       27       27        0     28     34  Completed (exit 0)
+подов 8, завершённых 8
+
+$ podlogs team-a app=quota-parts quota-parts
+### quota-parts-0-c9lgk
+часть 0/8: байты [0, 5917404) из 47339239, quota-parts-0-c9lgk узел hw5-worker, приоритет -
+  часть 0: повтор 5, 0.6 с
+  часть 0: повтор 10, 0.8 с
+  часть 0: повтор 15, 1.0 с
+  часть 0: повтор 20, 1.2 с
+  часть 0: повтор 25, 1.4 с
+  часть 0: повтор 30, 1.6 с
+  часть 0: повтор 35, 1.9 с
+  часть 0: повтор 40, 2.1 с
+  часть 0: повтор 45, 2.3 с
+  часть 0: повтор 50, 2.5 с
+  часть 0: повтор 55, 2.7 с
+  часть 0: повтор 60, 2.9 с
+  часть 0: повтор 65, 3.1 с
+  часть 0: повтор 70, 3.4 с
+  часть 0: повтор 75, 3.6 с
+  часть 0: повтор 80, 3.8 с
+  часть 0: повтор 85, 4.0 с
+  часть 0: повтор 90, 4.2 с
+  часть 0: повтор 95, 4.4 с
+  часть 0: повтор 100, 4.7 с
+  часть 0: повтор 105, 4.9 с
+  часть 0: повтор 110, 5.1 с
+  часть 0: повтор 115, 5.3 с
+  часть 0: повтор 120, 5.5 с
+  часть 0: повтор 125, 5.7 с
+  часть 0: повтор 130, 6.0 с
+часть 0: строк 8602, вакансий C/C++ 39, ключей 731, прочитано 5925596 байт за 2 GET, проходов 132, 6.056 с, пик памяти 49.1 MiB -> s3://hh-lake/results/k8s/quota/parts/part-000.tsv
+### quota-parts-2-56pq5
+часть 2/8: байты [11834809, 17752214) из 47339239, quota-parts-2-56pq5 узел hw5-worker, приоритет -
+  часть 2: повтор 5, 0.8 с
+  часть 2: повтор 10, 1.2 с
+  часть 2: повтор 15, 1.7 с
+  часть 2: повтор 20, 2.1 с
+  часть 2: повтор 25, 2.6 с
+  часть 2: повтор 30, 3.0 с
+  часть 2: повтор 35, 3.4 с
+  часть 2: повтор 40, 3.9 с
+  часть 2: повтор 45, 4.3 с
+  часть 2: повтор 50, 4.8 с
+  часть 2: повтор 55, 5.2 с
+  часть 2: повтор 60, 5.7 с
+часть 2: строк 8851, вакансий C/C++ 275, ключей 2570, прочитано 5925598 байт за 2 GET, проходов 64, 6.031 с, пик памяти 49.7 MiB -> s3://hh-lake/results/k8s/quota/parts/part-002.tsv
+### quota-parts-1-r4w56
+часть 1/8: байты [5917404, 11834809) из 47339239, quota-parts-1-r4w56 узел hw5-worker, приоритет -
+  часть 1: повтор 5, 0.6 с
+  часть 1: повтор 10, 0.9 с
+  часть 1: повтор 15, 1.1 с
+  часть 1: повтор 20, 1.4 с
+  часть 1: повтор 25, 1.7 с
+  часть 1: повтор 30, 2.0 с
+  часть 1: повтор 35, 2.2 с
+  часть 1: повтор 40, 2.5 с
+  часть 1: повтор 45, 2.8 с
+  часть 1: повтор 50, 3.0 с
+  часть 1: повтор 55, 3.3 с
+  часть 1: повтор 60, 3.6 с
+  часть 1: повтор 65, 3.9 с
+  часть 1: повтор 70, 4.1 с
+  часть 1: повтор 75, 4.4 с
+  часть 1: повтор 80, 4.7 с
+  часть 1: повтор 85, 4.9 с
+  часть 1: повтор 90, 5.2 с
+  часть 1: повтор 95, 5.5 с
+  часть 1: повтор 100, 5.8 с
+  часть 1: повтор 105, 6.0 с
+часть 1: строк 8508, вакансий C/C++ 107, ключей 1230, прочитано 5925598 байт за 2 GET, проходов 105, 6.035 с, пик памяти 49.1 MiB -> s3://hh-lake/results/k8s/quota/parts/part-001.tsv
+### quota-parts-4-sg5wt
+часть 4/8: байты [23669619, 29587024) из 47339239, quota-parts-4-sg5wt узел hw5-worker, приоритет -
+  часть 4: повтор 5, 0.6 с
+  часть 4: повтор 10, 0.9 с
+  часть 4: повтор 15, 1.2 с
+  часть 4: повтор 20, 1.5 с
+  часть 4: повтор 25, 1.8 с
+  часть 4: повтор 30, 2.1 с
+  часть 4: повтор 35, 2.3 с
+  часть 4: повтор 40, 2.6 с
+  часть 4: повтор 45, 2.9 с
+  часть 4: повтор 50, 3.2 с
+  часть 4: повтор 55, 3.5 с
+  часть 4: повтор 60, 3.8 с
+  часть 4: повтор 65, 4.1 с
+  часть 4: повтор 70, 4.3 с
+  часть 4: повтор 75, 4.6 с
+  часть 4: повтор 80, 4.9 с
+  часть 4: повтор 85, 5.2 с
+  часть 4: повтор 90, 5.5 с
+  часть 4: повтор 95, 5.8 с
+  часть 4: повтор 100, 6.1 с
+часть 4: строк 8904, вакансий C/C++ 129, ключей 1621, прочитано 5925598 байт за 2 GET, проходов 100, 6.07 с, пик памяти 49.1 MiB -> s3://hh-lake/results/k8s/quota/parts/part-004.tsv
+### quota-parts-3-rmt8r
+часть 3/8: байты [17752214, 23669619) из 47339239, quota-parts-3-rmt8r узел hw5-worker, приоритет -
+  часть 3: повтор 5, 1.5 с
+  часть 3: повтор 10, 2.6 с
+  часть 3: повтор 15, 3.7 с
+  часть 3: повтор 20, 4.9 с
+  часть 3: повтор 25, 6.0 с
+часть 3: строк 9085, вакансий C/C++ 984, ключей 5965, прочитано 5925598 байт за 2 GET, проходов 25, 6.031 с, пик памяти 50.9 MiB -> s3://hh-lake/results/k8s/quota/parts/part-003.tsv
+### quota-parts-5-qqhch
+часть 5/8: байты [29587024, 35504429) из 47339239, quota-parts-5-qqhch узел hw5-worker, приоритет -
+  часть 5: повтор 5, 0.5 с
+  часть 5: повтор 10, 0.7 с
+  часть 5: повтор 15, 0.9 с
+  часть 5: повтор 20, 1.1 с
+  часть 5: повтор 25, 1.3 с
+  часть 5: повтор 30, 1.5 с
+  часть 5: повтор 35, 1.7 с
+  часть 5: повтор 40, 1.9 с
+  часть 5: повтор 45, 2.1 с
+  часть 5: повтор 50, 2.3 с
+  часть 5: повтор 55, 2.5 с
+  часть 5: повтор 60, 2.7 с
+  часть 5: повтор 65, 3.0 с
+  часть 5: повтор 70, 3.2 с
+  часть 5: повтор 75, 3.4 с
+  часть 5: повтор 80, 3.6 с
+  часть 5: повтор 85, 3.8 с
+  часть 5: повтор 90, 4.0 с
+  часть 5: повтор 95, 4.2 с
+  часть 5: повтор 100, 4.4 с
+  часть 5: повтор 105, 4.6 с
+  часть 5: повтор 110, 4.8 с
+  часть 5: повтор 115, 5.0 с
+  часть 5: повтор 120, 5.2 с
+  часть 5: повтор 125, 5.4 с
+  часть 5: повтор 130, 5.6 с
+  часть 5: повтор 135, 5.8 с
+  часть 5: повтор 140, 6.0 с
+часть 5: строк 8405, вакансий C/C++ 65, ключей 1056, прочитано 5925598 байт за 2 GET, проходов 142, 6.053 с, пик памяти 49.2 MiB -> s3://hh-lake/results/k8s/quota/parts/part-005.tsv
+### quota-parts-6-4pqlh
+часть 6/8: байты [35504429, 41421834) из 47339239, quota-parts-6-4pqlh узел hw5-worker, приоритет -
+  часть 6: повтор 5, 0.7 с
+  часть 6: повтор 10, 1.1 с
+  часть 6: повтор 15, 1.5 с
+  часть 6: повтор 20, 1.9 с
+  часть 6: повтор 25, 2.3 с
+  часть 6: повтор 30, 2.7 с
+  часть 6: повтор 35, 3.1 с
+  часть 6: повтор 40, 3.5 с
+  часть 6: повтор 45, 3.9 с
+  часть 6: повтор 50, 4.3 с
+  часть 6: повтор 55, 4.7 с
+  часть 6: повтор 60, 5.1 с
+  часть 6: повтор 65, 5.5 с
+  часть 6: повтор 70, 5.9 с
+часть 6: строк 8240, вакансий C/C++ 199, ключей 2139, прочитано 5925598 байт за 2 GET, проходов 72, 6.056 с, пик памяти 49.2 MiB -> s3://hh-lake/results/k8s/quota/parts/part-006.tsv
+### quota-parts-7-wh2q8
+часть 7/8: байты [41421834, 47339239) из 47339239, quota-parts-7-wh2q8 узел hw5-worker, приоритет -
+  часть 7: повтор 5, 0.5 с
+  часть 7: повтор 10, 0.7 с
+  часть 7: повтор 15, 0.8 с
+  часть 7: повтор 20, 1.0 с
+  часть 7: повтор 25, 1.1 с
+  часть 7: повтор 30, 1.3 с
+  часть 7: повтор 35, 1.5 с
+  часть 7: повтор 40, 1.6 с
+  часть 7: повтор 45, 1.8 с
+  часть 7: повтор 50, 1.9 с
+  часть 7: повтор 55, 2.1 с
+  часть 7: повтор 60, 2.2 с
+  часть 7: повтор 65, 2.4 с
+  часть 7: повтор 70, 2.6 с
+  часть 7: повтор 75, 2.7 с
+  часть 7: повтор 80, 2.9 с
+  часть 7: повтор 85, 3.0 с
+  часть 7: повтор 90, 3.2 с
+  часть 7: повтор 95, 3.3 с
+  часть 7: повтор 100, 3.5 с
+  часть 7: повтор 105, 3.7 с
+  часть 7: повтор 110, 3.8 с
+  часть 7: повтор 115, 4.0 с
+  часть 7: повтор 120, 4.1 с
+  часть 7: повтор 125, 4.3 с
+  часть 7: повтор 130, 4.4 с
+  часть 7: повтор 135, 4.6 с
+  часть 7: повтор 140, 4.8 с
+  часть 7: повтор 145, 4.9 с
+  часть 7: повтор 150, 5.1 с
+  часть 7: повтор 155, 5.2 с
+  часть 7: повтор 160, 5.4 с
+  часть 7: повтор 165, 5.5 с
+  часть 7: повтор 170, 5.7 с
+  часть 7: повтор 175, 5.9 с
+  часть 7: повтор 180, 6.0 с
+часть 7: строк 7989, вакансий C/C++ 17, ключей 163, прочитано 5917406 байт за 1 GET, проходов 180, 6.023 с, пик памяти 49.1 MiB -> s3://hh-lake/results/k8s/quota/parts/part-007.tsv
+
+# ===== Слияние частей в team-a =====
+
+$ kubectl apply -f k8s/quota/quota-merge.yaml
+job.batch/quota-merge created
+
+$ kubectl -n team-a wait --for=condition=complete job/quota-merge --timeout=180s
+job.batch/quota-merge condition met
+
+$ podlogs team-a job-name=quota-merge quota-merge
+### quota-merge-fkb9g
+часть 0: [0, 5917404) вакансий 39, ключей 731, quota-parts-0-c9lgk на hw5-worker, 6.056 с
+часть 1: [5917404, 11834809) вакансий 107, ключей 1230, quota-parts-1-r4w56 на hw5-worker, 6.035 с
+часть 2: [11834809, 17752214) вакансий 275, ключей 2570, quota-parts-2-56pq5 на hw5-worker, 6.031 с
+часть 3: [17752214, 23669619) вакансий 984, ключей 5965, quota-parts-3-rmt8r на hw5-worker, 6.031 с
+часть 4: [23669619, 29587024) вакансий 129, ключей 1621, quota-parts-4-sg5wt на hw5-worker, 6.07 с
+часть 5: [29587024, 35504429) вакансий 65, ключей 1056, quota-parts-5-qqhch на hw5-worker, 6.053 с
+часть 6: [35504429, 41421834) вакансий 199, ключей 2139, quota-parts-6-4pqlh на hw5-worker, 6.056 с
+часть 7: [41421834, 47339239) вакансий 17, ключей 163, quota-parts-7-wh2q8 на hw5-worker, 6.023 с
+частей 8, по узлам {'hw5-worker': 8}; вакансий C/C++ 1815; разных навыков 57, пар 1227, троек 6630 -> s3://hh-lake/results/k8s/quota/
+TOP-10 пар:
+TOP  1. C + C++: 424
+TOP  2. C++ + Linux: 386
+TOP  3. C++ + Алгоритмы и структуры данных: 258
+TOP  4. C++ + Qt: 223
+TOP  5. C++ + Многопоточность: 188
+TOP  6. C++ + Архитектура ПО: 187
+TOP  7. C + Linux: 186
+TOP  8. C++ + STL: 182
+TOP  9. C++ + Оптимизация производительности: 170
+TOP 10. C++ + Сети TCP/IP: 168
+
+$ kubectl -n team-a describe resourcequota team-a-quota
+Name:            team-a-quota
+Namespace:       team-a
+Resource         Used  Hard
+--------         ----  ----
+limits.cpu       0     2
+limits.memory    0     512Mi
+pods             0     6
+requests.cpu     0     2
+requests.memory  0     512Mi
+
+$ fetch s3k8s results/k8s/quota quota
+total 784
+-rw-r--r--@ 1 admin  staff   45282 Nov 26 20:16 pairs_k2.csv
+-rw-r--r--@ 1 admin  staff    1178 Nov 26 20:16 skills_k1.csv
+-rw-r--r--@ 1 admin  staff  346127 Nov 26 20:16 triples_k3.csv
+
+$ python3 src/compare.py ../hw3/results/mapreduce results/quota
+results/quota/skills_k1.csv                строк    57  md5 ba8cd64cb8d43fc055564ae9d3235127  СОВПАДАЕТ с ../hw3/results/mapreduce/skills_k1.csv
+results/quota/pairs_k2.csv                 строк  1227  md5 371b9244114b55993c0b8673787cc1fc  СОВПАДАЕТ с ../hw3/results/mapreduce/pairs_k2.csv
+results/quota/triples_k3.csv               строк  6630  md5 4bdf614b7fdc692ca69e533b5fb5cb94  СОВПАДАЕТ с ../hw3/results/mapreduce/triples_k3.csv
+
+Топ-10 пар: ../hw3/results/mapreduce | results/quota
+ 1. C + C++: 424 | 424  =
+ 2. C++ + Linux: 386 | 386  =
+ 3. C++ + Алгоритмы и структуры данных: 258 | 258  =
+ 4. C++ + Qt: 223 | 223  =
+ 5. C++ + Многопоточность: 188 | 188  =
+ 6. C++ + Архитектура ПО: 187 | 187  =
+ 7. C + Linux: 186 | 186  =
+ 8. C++ + STL: 182 | 182  =
+ 9. C++ + Оптимизация производительности: 170 | 170  =
+10. C++ + Сети TCP/IP: 168 | 168  =
+ИТОГ: все файлы побайтно совпадают с ДЗ-3

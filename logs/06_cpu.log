@@ -1,0 +1,232 @@
+
+# ===== Узел batch (hw5-worker2): allocatable 4 CPU, из них 100m занято kindnet =====
+
+$ kubectl describe node hw5-worker2 | sed -n '/^Allocated resources:/,/^  memory /p'
+Allocated resources:
+  (Total limits may be over 100 percent, i.e., overcommitted.)
+  Resource           Requests   Limits
+  --------           --------   ------
+  cpu                100m (2%)  0 (0%)
+  memory             50Mi (0%)  0 (0%)
+
+# ===== Фоновая задача bg-cpu: 3 части по 1 CPU, каждая считается ~40 с =====
+
+$ grep -E 'parallelism|completions|HOLD|cpu:|memory:|priorityClassName' -A1 k8s/sched/bg-cpu.yaml | grep -v '^--'
+  completions: 3
+  parallelism: 3
+  backoffLimit: 0
+      priorityClassName: ""
+      nodeSelector:
+            - name: HOLD_SECONDS
+              value: "40"
+              cpu: "1"
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 128Mi
+
+$ kubectl apply -f k8s/sched/bg-cpu.yaml
+job.batch/bg-cpu created
+
+$ wait_pods hw5 app=bg-cpu 3 && kubectl -n hw5 get pods -l app=bg-cpu -o wide
+NAME             READY   STATUS    RESTARTS   AGE   IP            NODE          NOMINATED NODE   READINESS GATES
+bg-cpu-0-f4j2h   1/1     Running   0          1s    10.244.1.20   hw5-worker2   <none>           <none>
+bg-cpu-1-nhc6g   1/1     Running   0          1s    10.244.1.21   hw5-worker2   <none>           <none>
+bg-cpu-2-vf6jx   1/1     Running   0          1s    10.244.1.19   hw5-worker2   <none>           <none>
+
+$ kubectl describe node hw5-worker2 | sed -n '/^Non-terminated Pods:/,/^Events:/p' | grep -vE 'ephemeral|hugepages'
+Non-terminated Pods:          (5 in total)
+  Namespace                   Name                CPU Requests  CPU Limits  Memory Requests  Memory Limits  Age
+  ---------                   ----                ------------  ----------  ---------------  -------------  ---
+  hw5                         bg-cpu-0-f4j2h      1 (25%)       1 (25%)     128Mi (1%)       128Mi (1%)     1s
+  hw5                         bg-cpu-1-nhc6g      1 (25%)       1 (25%)     128Mi (1%)       128Mi (1%)     1s
+  hw5                         bg-cpu-2-vf6jx      1 (25%)       1 (25%)     128Mi (1%)       128Mi (1%)     1s
+  kube-system                 kindnet-25rd6       100m (2%)     0 (0%)      50Mi (0%)        0 (0%)         3m29s
+  kube-system                 kube-proxy-6kvr2    0 (0%)        0 (0%)      0 (0%)           0 (0%)         3m29s
+Allocated resources:
+  (Total limits may be over 100 percent, i.e., overcommitted.)
+  Resource           Requests     Limits
+  --------           --------     ------
+  cpu                3100m (77%)  3 (75%)
+  memory             434Mi (5%)   384Mi (4%)
+Events:
+
+# ===== Расчёт пар pairs-wait: requests cpu=2, свободно 0.9 CPU -> Pending =====
+
+$ grep -A7 'resources:' k8s/sched/pairs-wait.yaml
+          resources:
+            requests:
+              cpu: "2"
+              memory: 160Mi
+            limits:
+              cpu: "4"
+              memory: 160Mi
+
+$ kubectl apply -f k8s/sched/pairs-wait.yaml
+job.batch/pairs-wait created
+
+$ kubectl -n hw5 get pods -o wide
+NAME               READY   STATUS    RESTARTS   AGE   IP            NODE          NOMINATED NODE   READINESS GATES
+bg-cpu-0-f4j2h     1/1     Running   0          7s    10.244.1.20   hw5-worker2   <none>           <none>
+bg-cpu-1-nhc6g     1/1     Running   0          7s    10.244.1.21   hw5-worker2   <none>           <none>
+bg-cpu-2-vf6jx     1/1     Running   0          7s    10.244.1.19   hw5-worker2   <none>           <none>
+pairs-wait-ztldf   0/1     Pending   0          6s    <none>        <none>        <none>           <none>
+
+$ kubectl -n hw5 describe pod -l run=wait | sed -n '/^Conditions:/,/^Volumes:/p; /^QoS/p; /^Events:/,$p'
+Conditions:
+  Type           Status
+  PodScheduled   False 
+Volumes:
+QoS Class:                   Burstable
+Events:
+  Type     Reason            Age   From               Message
+  ----     ------            ----  ----               -------
+  Warning  FailedScheduling  6s    default-scheduler  0/3 nodes are available: 1 Insufficient cpu, 1 node(s) didn't match Pod's node affinity/selector, 1 node(s) had untolerated taint(s). preemption: 0/3 nodes are available: 1 No preemption victims found for incoming pod, 2 Preemption is not helpful for scheduling.
+
+$ kubectl -n hw5 get events --field-selector reason=FailedScheduling -o custom-columns='TIME:.lastTimestamp,COUNT:.count,POD:.involvedObject.name,MESSAGE:.message'
+TIME                   COUNT   POD                MESSAGE
+2026-11-26T17:13:40Z   1       pairs-wait-ztldf   0/3 nodes are available: 1 Insufficient cpu, 1 node(s) didn't match Pod's node affinity/selector, 1 node(s) had untolerated taint(s). preemption: 0/3 nodes are available: 1 No preemption victims found for incoming pod, 2 Preemption is not helpful for scheduling.
+
+$ kubectl -n hw5 wait --for=condition=complete job/bg-cpu --timeout=180s
+job.batch/bg-cpu condition met
+
+$ kubectl -n hw5 wait --for=condition=complete job/pairs-wait --timeout=180s
+job.batch/pairs-wait condition met
+
+$ python3 src/concurrency.py logs/06_cpu_watch.log 
+максимум одновременно работавших подов (все): 3 (впервые в 20:13:39.787, по журналу наблюдения logs/06_cpu_watch.log)
+
+$ kubectl -n hw5 get events --sort-by=.lastTimestamp --field-selector involvedObject.kind=Pod -o custom-columns='TIME:.lastTimestamp,REASON:.reason,POD:.involvedObject.name,MESSAGE:.message' | grep -E 'pairs-wait|REASON'
+TIME                   REASON             POD                     MESSAGE
+2026-11-26T17:14:21Z   Scheduled          pairs-wait-ztldf        Successfully assigned hw5/pairs-wait-ztldf to hw5-worker2
+2026-11-26T17:14:21Z   FailedScheduling   pairs-wait-ztldf        0/3 nodes are available: 1 Insufficient cpu, 1 node(s) didn't match Pod's node affinity/selector, 1 node(s) had untolerated taint(s). preemption: 0/3 nodes are available: 1 No preemption victims found for incoming pod, 2 Preemption is not helpful for scheduling.
+2026-11-26T17:14:22Z   Started            pairs-wait-ztldf        Container started
+2026-11-26T17:14:22Z   Created            pairs-wait-ztldf        Container created
+2026-11-26T17:14:22Z   Pulled             pairs-wait-ztldf        Container image "hw5/skills:1.0" already present on machine and can be accessed by the pod
+
+$ times hw5
+t=0: 20:13:39
+POD                                  PRIO NODE         создан назначен ожидание  старт  конец  ИТОГ
+bg-cpu-0-f4j2h                          0 hw5-worker2       0        0        0      0     41  Completed (exit 0)
+bg-cpu-1-nhc6g                          0 hw5-worker2       0        0        0      0     41  Completed (exit 0)
+bg-cpu-2-vf6jx                          0 hw5-worker2       0        0        0      0     41  Completed (exit 0)
+pairs-wait-ztldf                        0 hw5-worker2       1       42       41     43     43  Completed (exit 0)
+подов 4, завершённых 4
+
+$ cat logs/06_cpu_watch.log
+20:13:38.201 POD                     PRIO   NODE          NOMINATED   PHASE       REASON      DISRUPTION   DELETING
+20:13:38.202 pairs-sweep-128-ghwb9   0      hw5-worker2   <none>      Succeeded   Completed   <none>       <none>
+20:13:38.202 pairs-sweep-80-smzzz    0      hw5-worker2   <none>      Failed      OOMKilled   <none>       <none>
+20:13:38.202 pairs-sweep-96-sxmx9    0      hw5-worker2   <none>      Failed      OOMKilled   <none>       <none>
+20:13:38.202 pairs-tuned-n9mtm       0      hw5-worker2   <none>      Succeeded   Completed   <none>       <none>
+20:13:38.202 s3-migrate-8b4gg        0      hw5-worker    <none>      Succeeded   Completed   <none>       <none>
+20:13:38.264 pairs-sweep-128-ghwb9   0      hw5-worker2   <none>      Succeeded   Completed   <none>       2026-11-26T17:13:38Z
+20:13:38.265 pairs-sweep-128-ghwb9   0      hw5-worker2   <none>      Succeeded   Completed   <none>       2026-11-26T17:13:38Z
+20:13:38.288 pairs-sweep-80-smzzz    0      hw5-worker2   <none>      Failed      OOMKilled   <none>       2026-11-26T17:13:38Z
+20:13:38.289 pairs-sweep-80-smzzz    0      hw5-worker2   <none>      Failed      OOMKilled   <none>       2026-11-26T17:13:38Z
+20:13:38.312 pairs-sweep-96-sxmx9    0      hw5-worker2   <none>      Failed      OOMKilled   <none>       2026-11-26T17:13:38Z
+20:13:38.313 pairs-sweep-96-sxmx9    0      hw5-worker2   <none>      Failed      OOMKilled   <none>       2026-11-26T17:13:38Z
+20:13:38.337 pairs-tuned-n9mtm       0      hw5-worker2   <none>      Succeeded   Completed   <none>       2026-11-26T17:13:38Z
+20:13:38.338 pairs-tuned-n9mtm       0      hw5-worker2   <none>      Succeeded   Completed   <none>       2026-11-26T17:13:38Z
+20:13:38.363 s3-migrate-8b4gg        0      hw5-worker    <none>      Succeeded   Completed   <none>       2026-11-26T17:13:38Z
+20:13:38.365 s3-migrate-8b4gg        0      hw5-worker    <none>      Succeeded   Completed   <none>       2026-11-26T17:13:38Z
+20:13:39.319 bg-cpu-0-f4j2h          0      <none>        <none>      Pending     <none>      <none>       <none>
+20:13:39.322 bg-cpu-2-vf6jx          0      <none>        <none>      Pending     <none>      <none>       <none>
+20:13:39.323 bg-cpu-1-nhc6g          0      <none>        <none>      Pending     <none>      <none>       <none>
+20:13:39.323 bg-cpu-0-f4j2h          0      hw5-worker2   <none>      Pending     <none>      <none>       <none>
+20:13:39.325 bg-cpu-2-vf6jx          0      hw5-worker2   <none>      Pending     <none>      <none>       <none>
+20:13:39.326 bg-cpu-1-nhc6g          0      hw5-worker2   <none>      Pending     <none>      <none>       <none>
+20:13:39.331 bg-cpu-2-vf6jx          0      hw5-worker2   <none>      Pending     <none>      <none>       <none>
+20:13:39.334 bg-cpu-0-f4j2h          0      hw5-worker2   <none>      Pending     <none>      <none>       <none>
+20:13:39.338 bg-cpu-1-nhc6g          0      hw5-worker2   <none>      Pending     <none>      <none>       <none>
+20:13:39.719 bg-cpu-1-nhc6g          0      hw5-worker2   <none>      Pending     <none>      <none>       <none>
+20:13:39.722 bg-cpu-2-vf6jx          0      hw5-worker2   <none>      Pending     <none>      <none>       <none>
+20:13:39.725 bg-cpu-0-f4j2h          0      hw5-worker2   <none>      Pending     <none>      <none>       <none>
+20:13:39.780 bg-cpu-0-f4j2h          0      hw5-worker2   <none>      Running     <none>      <none>       <none>
+20:13:39.784 bg-cpu-2-vf6jx          0      hw5-worker2   <none>      Running     <none>      <none>       <none>
+20:13:39.787 bg-cpu-1-nhc6g          0      hw5-worker2   <none>      Running     <none>      <none>       <none>
+20:13:40.626 pairs-wait-ztldf        0      <none>        <none>      Pending     <none>      <none>       <none>
+20:13:40.631 pairs-wait-ztldf        0      <none>        <none>      Pending     <none>      <none>       <none>
+20:14:20.553 bg-cpu-0-f4j2h          0      hw5-worker2   <none>      Running     Completed   <none>       <none>
+20:14:20.558 bg-cpu-1-nhc6g          0      hw5-worker2   <none>      Running     Completed   <none>       <none>
+20:14:20.562 bg-cpu-2-vf6jx          0      hw5-worker2   <none>      Running     Completed   <none>       <none>
+20:14:21.625 bg-cpu-0-f4j2h          0      hw5-worker2   <none>      Succeeded   Completed   <none>       <none>
+20:14:21.647 bg-cpu-1-nhc6g          0      hw5-worker2   <none>      Succeeded   Completed   <none>       <none>
+20:14:21.649 pairs-wait-ztldf        0      hw5-worker2   <none>      Pending     <none>      <none>       <none>
+20:14:21.653 bg-cpu-2-vf6jx          0      hw5-worker2   <none>      Succeeded   Completed   <none>       <none>
+20:14:21.656 pairs-wait-ztldf        0      hw5-worker2   <none>      Pending     <none>      <none>       <none>
+20:14:22.030 pairs-wait-ztldf        0      hw5-worker2   <none>      Pending     <none>      <none>       <none>
+20:14:22.062 pairs-wait-ztldf        0      hw5-worker2   <none>      Running     <none>      <none>       <none>
+20:14:22.554 bg-cpu-2-vf6jx          0      hw5-worker2   <none>      Succeeded   Completed   <none>       <none>
+20:14:22.557 bg-cpu-0-f4j2h          0      hw5-worker2   <none>      Succeeded   Completed   <none>       <none>
+20:14:22.561 bg-cpu-1-nhc6g          0      hw5-worker2   <none>      Succeeded   Completed   <none>       <none>
+20:14:22.569 bg-cpu-2-vf6jx          0      hw5-worker2   <none>      Succeeded   Completed   <none>       <none>
+20:14:22.570 bg-cpu-1-nhc6g          0      hw5-worker2   <none>      Succeeded   Completed   <none>       <none>
+20:14:22.571 bg-cpu-0-f4j2h          0      hw5-worker2   <none>      Succeeded   Completed   <none>       <none>
+20:14:23.565 pairs-wait-ztldf        0      hw5-worker2   <none>      Running     Completed   <none>       <none>
+20:14:24.615 pairs-wait-ztldf        0      hw5-worker2   <none>      Succeeded   Completed   <none>       <none>
+20:14:24.671 pairs-wait-ztldf        0      hw5-worker2   <none>      Succeeded   Completed   <none>       <none>
+
+$ podlogs hw5 run=wait pairs-wait
+### pairs-wait-ztldf
+pod pairs-wait-ztldf узел hw5-worker2: requests cpu=2000m memory=160Mi, limits cpu=4000m memory=160Mi; cgroup memory.max=160.0 MiB, memory.oom.group=1, cpu.max=400000 100000
+[mem   0.0s] current=10.7 MiB anon=9.4 MiB file=0.0 MiB
+[mem   0.1s] current=26.4 MiB anon=25.2 MiB file=0.0 MiB
+[mem   0.2s] current=33.4 MiB anon=32.0 MiB file=0.0 MiB
+[mem   0.3s] current=38.3 MiB anon=36.8 MiB file=0.0 MiB
+[mem   0.4s] current=55.7 MiB anon=52.3 MiB file=0.0 MiB
+вход s3://hh-lake/raw/hh/all_vacancies.csv: 47339239 байт; словарь: 57 навыков; impl=v2
+сплитов M=12 по 4 МБ, редьюсеров R=4, воркеров W=4
+[  0.01s] запущено воркеров: 4, pid [12, 13, 14, 15]
+[mem   0.5s] current=122.9 MiB anon=110.1 MiB file=0.2 MiB
+[mem   0.6s] current=119.6 MiB anon=112.0 MiB file=0.6 MiB
+[mem   0.7s] current=61.4 MiB anon=56.4 MiB file=1.7 MiB
+
+счётчики: прочитано 47429362 байт за 23 GET (из них дочитываний строки за границей чанка: 11), объект 47339239 байт
+  строк-записей: 68584, вакансий варианта: 1815, из них с навыками: 1792
+  навыков в вакансии -> число вакансий: {0: 23, 1: 51, 2: 185, 3: 303, 4: 401, 5: 345, 6: 284, 7: 137, 8: 43, 9: 24, 10: 15, 11: 2, 12: 2}
+  map: выдано пар (ключ,1) 47976, записей в shuffle 17742 (851254 байт)
+  отказов: map 0, reduce 0, перезапущено воркеров 0
+ k  сочетаний выдано  разных ключей  сумма частот
+ 1              8078             57          8078
+ 2             17072           1227         17072
+ 3             22826           6630         22826
+время, с: старт воркеров 0.014, map 0.23, reduce 0.002, выгрузка 0.041, всего 0.596
+результат: s3://hh-lake/results/k8s/wait/{skills_k1.csv,pairs_k2.csv,triples_k3.csv}
+BENCH {"impl": "v2", "chunk_mb": 4.0, "workers": 4, "time_s": {"workers_start": 0.014, "map": 0.23, "reduce": 0.002, "output": 0.041, "total": 0.596}, "variant_vacancies": 1815}
+MEM peak=124.4 MiB (memory.peak), max sampled current=122.9 MiB, anon=112.0 MiB, file=1.7 MiB; events oom=0 oom_kill=0 max=0 high=0; exit 0, 0.82 s
+TOP-10 пар:
+TOP  1. C + C++: 424
+TOP  2. C++ + Linux: 386
+TOP  3. C++ + Алгоритмы и структуры данных: 258
+TOP  4. C++ + Qt: 223
+TOP  5. C++ + Многопоточность: 188
+TOP  6. C++ + Архитектура ПО: 187
+TOP  7. C + Linux: 186
+TOP  8. C++ + STL: 182
+TOP  9. C++ + Оптимизация производительности: 170
+TOP 10. C++ + Сети TCP/IP: 168
+
+$ fetch s3k8s results/k8s/wait wait
+total 784
+-rw-r--r--@ 1 admin  staff   45282 Nov 26 20:14 pairs_k2.csv
+-rw-r--r--@ 1 admin  staff    1178 Nov 26 20:14 skills_k1.csv
+-rw-r--r--@ 1 admin  staff  346127 Nov 26 20:14 triples_k3.csv
+
+$ python3 src/compare.py ../hw3/results/mapreduce results/wait
+results/wait/skills_k1.csv                 строк    57  md5 ba8cd64cb8d43fc055564ae9d3235127  СОВПАДАЕТ с ../hw3/results/mapreduce/skills_k1.csv
+results/wait/pairs_k2.csv                  строк  1227  md5 371b9244114b55993c0b8673787cc1fc  СОВПАДАЕТ с ../hw3/results/mapreduce/pairs_k2.csv
+results/wait/triples_k3.csv                строк  6630  md5 4bdf614b7fdc692ca69e533b5fb5cb94  СОВПАДАЕТ с ../hw3/results/mapreduce/triples_k3.csv
+
+Топ-10 пар: ../hw3/results/mapreduce | results/wait
+ 1. C + C++: 424 | 424  =
+ 2. C++ + Linux: 386 | 386  =
+ 3. C++ + Алгоритмы и структуры данных: 258 | 258  =
+ 4. C++ + Qt: 223 | 223  =
+ 5. C++ + Многопоточность: 188 | 188  =
+ 6. C++ + Архитектура ПО: 187 | 187  =
+ 7. C + Linux: 186 | 186  =
+ 8. C++ + STL: 182 | 182  =
+ 9. C++ + Оптимизация производительности: 170 | 170  =
+10. C++ + Сети TCP/IP: 168 | 168  =
+ИТОГ: все файлы побайтно совпадают с ДЗ-3

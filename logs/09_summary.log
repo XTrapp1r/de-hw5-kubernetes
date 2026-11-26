@@ -1,0 +1,54 @@
+
+# ===== Все прогоны против результатов ДЗ-3 =====
+
+$ python3 src/compare.py ../hw3/results/mapreduce results/tuned results/parallel results/wait results/urgent results/low-parts results/quota
+results/tuned/skills_k1.csv                строк    57  md5 ba8cd64cb8d43fc055564ae9d3235127  СОВПАДАЕТ с ../hw3/results/mapreduce/skills_k1.csv
+results/tuned/pairs_k2.csv                 строк  1227  md5 371b9244114b55993c0b8673787cc1fc  СОВПАДАЕТ с ../hw3/results/mapreduce/pairs_k2.csv
+results/tuned/triples_k3.csv               строк  6630  md5 4bdf614b7fdc692ca69e533b5fb5cb94  СОВПАДАЕТ с ../hw3/results/mapreduce/triples_k3.csv
+results/parallel/skills_k1.csv             строк    57  md5 ba8cd64cb8d43fc055564ae9d3235127  СОВПАДАЕТ с ../hw3/results/mapreduce/skills_k1.csv
+results/parallel/pairs_k2.csv              строк  1227  md5 371b9244114b55993c0b8673787cc1fc  СОВПАДАЕТ с ../hw3/results/mapreduce/pairs_k2.csv
+results/parallel/triples_k3.csv            строк  6630  md5 4bdf614b7fdc692ca69e533b5fb5cb94  СОВПАДАЕТ с ../hw3/results/mapreduce/triples_k3.csv
+results/wait/skills_k1.csv                 строк    57  md5 ba8cd64cb8d43fc055564ae9d3235127  СОВПАДАЕТ с ../hw3/results/mapreduce/skills_k1.csv
+results/wait/pairs_k2.csv                  строк  1227  md5 371b9244114b55993c0b8673787cc1fc  СОВПАДАЕТ с ../hw3/results/mapreduce/pairs_k2.csv
+results/wait/triples_k3.csv                строк  6630  md5 4bdf614b7fdc692ca69e533b5fb5cb94  СОВПАДАЕТ с ../hw3/results/mapreduce/triples_k3.csv
+results/urgent/skills_k1.csv               строк    57  md5 ba8cd64cb8d43fc055564ae9d3235127  СОВПАДАЕТ с ../hw3/results/mapreduce/skills_k1.csv
+results/urgent/pairs_k2.csv                строк  1227  md5 371b9244114b55993c0b8673787cc1fc  СОВПАДАЕТ с ../hw3/results/mapreduce/pairs_k2.csv
+results/urgent/triples_k3.csv              строк  6630  md5 4bdf614b7fdc692ca69e533b5fb5cb94  СОВПАДАЕТ с ../hw3/results/mapreduce/triples_k3.csv
+results/low-parts/skills_k1.csv            строк    57  md5 ba8cd64cb8d43fc055564ae9d3235127  СОВПАДАЕТ с ../hw3/results/mapreduce/skills_k1.csv
+results/low-parts/pairs_k2.csv             строк  1227  md5 371b9244114b55993c0b8673787cc1fc  СОВПАДАЕТ с ../hw3/results/mapreduce/pairs_k2.csv
+results/low-parts/triples_k3.csv           строк  6630  md5 4bdf614b7fdc692ca69e533b5fb5cb94  СОВПАДАЕТ с ../hw3/results/mapreduce/triples_k3.csv
+results/quota/skills_k1.csv                строк    57  md5 ba8cd64cb8d43fc055564ae9d3235127  СОВПАДАЕТ с ../hw3/results/mapreduce/skills_k1.csv
+results/quota/pairs_k2.csv                 строк  1227  md5 371b9244114b55993c0b8673787cc1fc  СОВПАДАЕТ с ../hw3/results/mapreduce/pairs_k2.csv
+results/quota/triples_k3.csv               строк  6630  md5 4bdf614b7fdc692ca69e533b5fb5cb94  СОВПАДАЕТ с ../hw3/results/mapreduce/triples_k3.csv
+
+Топ-10 пар: ../hw3/results/mapreduce | results/tuned | results/parallel | results/wait | results/urgent | results/low-parts | results/quota
+ 1. C + C++: 424 | 424 | 424 | 424 | 424 | 424 | 424  =
+ 2. C++ + Linux: 386 | 386 | 386 | 386 | 386 | 386 | 386  =
+ 3. C++ + Алгоритмы и структуры данных: 258 | 258 | 258 | 258 | 258 | 258 | 258  =
+ 4. C++ + Qt: 223 | 223 | 223 | 223 | 223 | 223 | 223  =
+ 5. C++ + Многопоточность: 188 | 188 | 188 | 188 | 188 | 188 | 188  =
+ 6. C++ + Архитектура ПО: 187 | 187 | 187 | 187 | 187 | 187 | 187  =
+ 7. C + Linux: 186 | 186 | 186 | 186 | 186 | 186 | 186  =
+ 8. C++ + STL: 182 | 182 | 182 | 182 | 182 | 182 | 182  =
+ 9. C++ + Оптимизация производительности: 170 | 170 | 170 | 170 | 170 | 170 | 170  =
+10. C++ + Сети TCP/IP: 168 | 168 | 168 | 168 | 168 | 168 | 168  =
+ИТОГ: все файлы побайтно совпадают с ДЗ-3
+
+$ kubectl get nodes; kubectl -n s3 get pods -o wide
+NAME                STATUS   ROLES           AGE     VERSION
+hw5-control-plane   Ready    control-plane   6m44s   v1.37.0
+hw5-worker          Ready    <none>          6m30s   v1.37.0
+hw5-worker2         Ready    <none>          6m30s   v1.37.0
+NAME       READY   STATUS    RESTARTS   AGE     IP           NODE         NOMINATED NODE   READINESS GATES
+rustfs-0   1/1     Running   0          4m46s   10.244.2.8   hw5-worker   <none>           <none>
+rustfs-1   1/1     Running   0          4m46s   10.244.2.7   hw5-worker   <none>           <none>
+rustfs-2   1/1     Running   0          4m46s   10.244.2.6   hw5-worker   <none>           <none>
+rustfs-3   1/1     Running   0          4m46s   10.244.2.9   hw5-worker   <none>           <none>
+
+$ kubectl get jobs -A
+NAMESPACE   NAME           STATUS     COMPLETIONS   DURATION   AGE
+hw5         low-merge      Complete   1/1           4s         56s
+hw5         low-parts      Complete   3/3           69s        2m9s
+hw5         pairs-urgent   Complete   1/1           3s         2m8s
+team-a      quota-merge    Complete   1/1           4s         7s
+team-a      quota-parts    Complete   8/8           36s        45s

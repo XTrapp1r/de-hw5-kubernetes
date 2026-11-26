@@ -1,0 +1,68 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: pairs-oom
+  namespace: hw5
+  labels:
+    app: pairs
+spec:
+  backoffLimit: 1
+  completions: 1
+  parallelism: 1
+  template:
+    metadata:
+      labels:
+        app: pairs
+        run: oom
+    spec:
+      restartPolicy: Never
+      priorityClassName: ""
+      nodeSelector:
+        hw5/pool: batch
+      containers:
+        - name: pairs
+          image: hw5/skills:1.0
+          imagePullPolicy: Never
+          command: ["python", "src/k8s_run.py"]
+          args: ["--workers", "4", "--chunk-mb", "4", "--quiet", "--out", "results/k8s/oom"]
+          envFrom:
+            - secretRef:
+                name: s3-creds
+          env:
+            - name: AWS_ENDPOINT_URL
+              value: http://host.docker.internal:9000
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: CPU_REQ
+              valueFrom:
+                resourceFieldRef:
+                  resource: requests.cpu
+                  divisor: 1m
+            - name: CPU_LIM
+              valueFrom:
+                resourceFieldRef:
+                  resource: limits.cpu
+                  divisor: 1m
+            - name: MEM_REQ
+              valueFrom:
+                resourceFieldRef:
+                  resource: requests.memory
+                  divisor: 1Mi
+            - name: MEM_LIM
+              valueFrom:
+                resourceFieldRef:
+                  resource: limits.memory
+                  divisor: 1Mi
+          resources:
+            requests:
+              cpu: "2"
+              memory: 64Mi
+            limits:
+              cpu: "4"
+              memory: 64Mi

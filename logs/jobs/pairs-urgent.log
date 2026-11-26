@@ -1,0 +1,38 @@
+### pairs-urgent-jwztw
+pod pairs-urgent-jwztw узел hw5-worker2: requests cpu=2000m memory=160Mi, limits cpu=4000m memory=160Mi; cgroup memory.max=160.0 MiB, memory.oom.group=1, cpu.max=400000 100000
+[mem   0.0s] current=10.2 MiB anon=8.9 MiB file=0.0 MiB
+[mem   0.1s] current=25.8 MiB anon=24.9 MiB file=0.0 MiB
+[mem   0.2s] current=32.6 MiB anon=31.6 MiB file=0.0 MiB
+[mem   0.3s] current=37.4 MiB anon=36.0 MiB file=0.0 MiB
+[mem   0.4s] current=48.2 MiB anon=45.6 MiB file=0.0 MiB
+вход s3://hh-lake/raw/hh/all_vacancies.csv: 47339239 байт; словарь: 57 навыков; impl=v2
+сплитов M=12 по 4 МБ, редьюсеров R=4, воркеров W=4
+[  0.01s] запущено воркеров: 4, pid [12, 13, 14, 15]
+[mem   0.5s] current=115.3 MiB anon=109.6 MiB file=0.1 MiB
+[mem   0.6s] current=122.0 MiB anon=111.8 MiB file=0.5 MiB
+[mem   0.8s] current=61.1 MiB anon=56.1 MiB file=1.7 MiB
+
+счётчики: прочитано 47429362 байт за 23 GET (из них дочитываний строки за границей чанка: 11), объект 47339239 байт
+  строк-записей: 68584, вакансий варианта: 1815, из них с навыками: 1792
+  навыков в вакансии -> число вакансий: {0: 23, 1: 51, 2: 185, 3: 303, 4: 401, 5: 345, 6: 284, 7: 137, 8: 43, 9: 24, 10: 15, 11: 2, 12: 2}
+  map: выдано пар (ключ,1) 47976, записей в shuffle 17742 (851254 байт)
+  отказов: map 0, reduce 0, перезапущено воркеров 0
+ k  сочетаний выдано  разных ключей  сумма частот
+ 1              8078             57          8078
+ 2             17072           1227         17072
+ 3             22826           6630         22826
+время, с: старт воркеров 0.013, map 0.232, reduce 0.002, выгрузка 0.045, всего 0.622
+результат: s3://hh-lake/results/k8s/urgent/{skills_k1.csv,pairs_k2.csv,triples_k3.csv}
+BENCH {"impl": "v2", "chunk_mb": 4.0, "workers": 4, "time_s": {"workers_start": 0.013, "map": 0.232, "reduce": 0.002, "output": 0.045, "total": 0.622}, "variant_vacancies": 1815}
+MEM peak=124.8 MiB (memory.peak), max sampled current=122.1 MiB, anon=112.0 MiB, file=1.7 MiB; events oom=0 oom_kill=0 max=0 high=0; exit 0, 0.84 s
+TOP-10 пар:
+TOP  1. C + C++: 424
+TOP  2. C++ + Linux: 386
+TOP  3. C++ + Алгоритмы и структуры данных: 258
+TOP  4. C++ + Qt: 223
+TOP  5. C++ + Многопоточность: 188
+TOP  6. C++ + Архитектура ПО: 187
+TOP  7. C + Linux: 186
+TOP  8. C++ + STL: 182
+TOP  9. C++ + Оптимизация производительности: 170
+TOP 10. C++ + Сети TCP/IP: 168

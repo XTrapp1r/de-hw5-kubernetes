@@ -1,0 +1,13 @@
+\begin{Verbatim}
+$ for r in oom sweep-80 sweep-96 sweep-112 sweep-128 tuned measure; do kubectl -n hw5 get pods -l run=$r --no-headers -o custom-columns='POD:.metadata.name,LIMIT:.spec.containers[0].resources.limits.memory,RESULT:.status.containerStatuses[0].state.terminated.reason,EXIT:.status.containerStatuses[0].state.terminated.exitCode' | head -1; done
+pairs-oom-5mvsl   64Mi   OOMKilled   137
+pairs-sweep-80-smzzz   80Mi   OOMKilled   137
+pairs-sweep-96-sxmx9   96Mi   OOMKilled   137
+pairs-sweep-112-d4kgv   112Mi   OOMKilled   137
+pairs-sweep-128-ghwb9   128Mi   Completed   0
+pairs-tuned-n9mtm   160Mi   Completed   0
+pairs-measure-bhdkw   1Gi   Completed   0
+$ grep -H '^MEM' logs/jobs/pairs-sweep-*.log logs/jobs/pairs-tuned.log
+logs/jobs/pairs-sweep-128.log:MEM peak=127.7 MiB (memory.peak), max sampled current=126.7 MiB, anon=112.1 MiB, file=1.7 MiB; events oom=0 oom_kill=0 max=0 high=0; exit 0, 1.94 s
+logs/jobs/pairs-tuned.log:MEM peak=126.7 MiB (memory.peak), max sampled current=126.0 MiB, anon=112.8 MiB, file=1.7 MiB; events oom=0 oom_kill=0 max=0 high=0; exit 0, 1.66 s
+\end{Verbatim}

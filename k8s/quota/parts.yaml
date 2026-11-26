@@ -1,0 +1,48 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: quota-parts
+  namespace: team-a
+spec:
+  completionMode: Indexed
+  completions: 8
+  parallelism: 4
+  backoffLimitPerIndex: 1
+  template:
+    metadata:
+      labels:
+        app: quota-parts
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: part
+          image: hw5/skills:1.0
+          imagePullPolicy: Never
+          command: ["python", "src/k8s_part.py"]
+          envFrom:
+            - secretRef:
+                name: s3-creds
+          env:
+            - name: AWS_ENDPOINT_URL
+              value: http://rustfs.s3.svc.cluster.local:9000
+            - name: PARTS
+              value: "8"
+            - name: OUT
+              value: results/k8s/quota/parts
+            - name: HOLD_SECONDS
+              value: "6"
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          resources:
+            requests:
+              cpu: "1"
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 128Mi

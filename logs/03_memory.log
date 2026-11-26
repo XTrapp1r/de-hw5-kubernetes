@@ -1,0 +1,403 @@
+
+# ===== Данные: RustFS ДЗ-2 на хосте, из пода доступен как http://host.docker.internal:9000 =====
+
+$ s3host s3 ls s3://hh-lake/raw/hh/; s3host s3 ls s3://hh-lake/ref/
+2026-10-21 17:25:08   47339239 all_vacancies.csv
+2026-10-21 17:25:09       5089 skills.csv
+
+$ cat k8s/memory/pairs-job.tmpl.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: pairs-${RUN}
+  namespace: hw5
+  labels:
+    app: pairs
+spec:
+  backoffLimit: ${BACKOFF}
+  completions: ${COMPLETIONS}
+  parallelism: 1
+  template:
+    metadata:
+      labels:
+        app: pairs
+        run: ${RUN}
+    spec:
+      restartPolicy: Never
+      priorityClassName: "${PRIORITY}"
+      nodeSelector:
+        hw5/pool: batch
+      containers:
+        - name: pairs
+          image: hw5/skills:1.0
+          imagePullPolicy: Never
+          command: ["python", "src/k8s_run.py"]
+          args: ["--workers", "4", "--chunk-mb", "4", "--quiet", "--out", "results/k8s/${RUN}"]
+          envFrom:
+            - secretRef:
+                name: s3-creds
+          env:
+            - name: AWS_ENDPOINT_URL
+              value: ${ENDPOINT}
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: CPU_REQ
+              valueFrom:
+                resourceFieldRef:
+                  resource: requests.cpu
+                  divisor: 1m
+            - name: CPU_LIM
+              valueFrom:
+                resourceFieldRef:
+                  resource: limits.cpu
+                  divisor: 1m
+            - name: MEM_REQ
+              valueFrom:
+                resourceFieldRef:
+                  resource: requests.memory
+                  divisor: 1Mi
+            - name: MEM_LIM
+              valueFrom:
+                resourceFieldRef:
+                  resource: limits.memory
+                  divisor: 1Mi
+          resources:
+            requests:
+              cpu: "2"
+              memory: ${MEM}
+            limits:
+              cpu: "4"
+              memory: ${MEM}
+
+# ===== 1. Предел памяти 64Mi: остановка по памяти =====
+
+$ grep -A7 'resources:' k8s/memory/pairs-oom.yaml
+          resources:
+            requests:
+              cpu: "2"
+              memory: 64Mi
+            limits:
+              cpu: "4"
+              memory: 64Mi
+
+$ kubectl apply -f k8s/memory/pairs-oom.yaml
+job.batch/pairs-oom created
+
+$ kubectl -n hw5 wait --for=condition=failed job/pairs-oom --timeout=180s
+job.batch/pairs-oom condition met
+
+$ kubectl -n hw5 get pods -l run=oom -o wide
+NAME              READY   STATUS      RESTARTS   AGE   IP           NODE          NOMINATED NODE   READINESS GATES
+pairs-oom-5mvsl   0/1     OOMKilled   0          3s    10.244.1.3   hw5-worker2   <none>           <none>
+pairs-oom-kk7wv   0/1     OOMKilled   0          14s   10.244.1.2   hw5-worker2   <none>           <none>
+
+$ kubectl -n hw5 get pods -l run=oom -o custom-columns='POD:.metadata.name,REASON:.status.containerStatuses[0].state.terminated.reason,EXIT:.status.containerStatuses[0].state.terminated.exitCode,LIMIT:.spec.containers[0].resources.limits.memory'
+POD               REASON      EXIT   LIMIT
+pairs-oom-5mvsl   OOMKilled   137    64Mi
+pairs-oom-kk7wv   OOMKilled   137    64Mi
+
+$ kubectl -n hw5 describe pod -l run=oom | grep -E '^Name:|^    State:|^      Reason:|^      Exit Code:|^    Limits:|^      memory:' 
+Name:             pairs-oom-5mvsl
+    State:          Terminated
+      Reason:       OOMKilled
+      Exit Code:    137
+    Limits:
+      memory:  64Mi
+      memory:  64Mi
+Name:             pairs-oom-kk7wv
+    State:          Terminated
+      Reason:       OOMKilled
+      Exit Code:    137
+    Limits:
+      memory:  64Mi
+      memory:  64Mi
+
+$ podlogs hw5 run=oom pairs-oom
+### pairs-oom-kk7wv
+pod pairs-oom-kk7wv узел hw5-worker2: requests cpu=2000m memory=64Mi, limits cpu=4000m memory=64Mi; cgroup memory.max=64.0 MiB, memory.oom.group=1, cpu.max=400000 100000
+[mem   0.0s] current=10.8 MiB anon=9.2 MiB file=0.0 MiB
+[mem   0.1s] current=26.3 MiB anon=25.3 MiB file=0.0 MiB
+[mem   0.2s] current=33.2 MiB anon=32.0 MiB file=0.0 MiB
+[mem   0.3s] current=38.2 MiB anon=36.7 MiB file=0.0 MiB
+[mem   0.4s] current=49.0 MiB anon=46.4 MiB file=0.0 MiB
+вход s3://hh-lake/raw/hh/all_vacancies.csv: 47339239 байт; словарь: 57 навыков; impl=v2
+сплитов M=12 по 4 МБ, редьюсеров R=4, воркеров W=4
+### pairs-oom-5mvsl
+pod pairs-oom-5mvsl узел hw5-worker2: requests cpu=2000m memory=64Mi, limits cpu=4000m memory=64Mi; cgroup memory.max=64.0 MiB, memory.oom.group=1, cpu.max=400000 100000
+[mem   0.0s] current=10.7 MiB anon=9.4 MiB file=0.0 MiB
+[mem   0.1s] current=26.6 MiB anon=25.3 MiB file=0.0 MiB
+[mem   0.2s] current=33.1 MiB anon=32.0 MiB file=0.0 MiB
+[mem   0.3s] current=38.2 MiB anon=36.7 MiB file=0.0 MiB
+[mem   0.5s] current=52.5 MiB anon=49.0 MiB file=0.0 MiB
+вход s3://hh-lake/raw/hh/all_vacancies.csv: 47339239 байт; словарь: 57 навыков; impl=v2
+сплитов M=12 по 4 МБ, редьюсеров R=4, воркеров W=4
+
+$ docker exec hw5-worker2 dmesg | python3 src/dmesg_oom.py $(kubectl -n hw5 get pods -l run=oom -o jsonpath='{.items[*].metadata.uid}')
+[ 3595.487060] memory: usage 65536kB, limit 65536kB, failcnt 236
+[ 3595.487147] Memory cgroup out of memory: Killed process 99355 (python) total-vm:67460kB, anon-rss:44104kB, file-rss:13068kB, shmem-rss:0kB, UID:1000 pgtables:176kB oom_score_adj:992
+[ 3595.487204] Tasks in …/pod71dbff35_2766_4d92_9c6a_7fd39a6251fa/cri-containerd-6f3d4da9bc35… are going to be killed due to memory.oom.group set
+[ 3595.487218] Memory cgroup out of memory: Killed process 99339 (python) total-vm:20568kB, anon-rss:9944kB, file-rss:5656kB, shmem-rss:0kB, UID:1000 pgtables:88kB oom_score_adj:992
+[ 3595.487357] Memory cgroup out of memory: Killed process 99356 (python) total-vm:67460kB, anon-rss:44124kB, file-rss:3404kB, shmem-rss:0kB, UID:1000 pgtables:164kB oom_score_adj:992
+[ 3595.487441] Memory cgroup out of memory: Killed process 99357 (python) total-vm:67460kB, anon-rss:44124kB, file-rss:3404kB, shmem-rss:0kB, UID:1000 pgtables:164kB oom_score_adj:992
+[ 3595.487455] Memory cgroup out of memory: Killed process 99358 (python) total-vm:67460kB, anon-rss:44124kB, file-rss:3260kB, shmem-rss:0kB, UID:1000 pgtables:164kB oom_score_adj:992
+[ 3595.487468] Memory cgroup out of memory: Killed process 99359 (python) total-vm:67460kB, anon-rss:44128kB, file-rss:2876kB, shmem-rss:0kB, UID:1000 pgtables:164kB oom_score_adj:992
+[ 3605.913131] memory: usage 65536kB, limit 65536kB, failcnt 242
+[ 3605.913315] Memory cgroup out of memory: Killed process 99576 (python) total-vm:67460kB, anon-rss:44100kB, file-rss:13068kB, shmem-rss:0kB, UID:1000 pgtables:176kB oom_score_adj:992
+[ 3605.913418] Tasks in …/podeb222510_d9ac_44e5_8176_f684a7f9616c/cri-containerd-139d048aff78… are going to be killed due to memory.oom.group set
+[ 3605.913456] Memory cgroup out of memory: Killed process 99559 (python) total-vm:20568kB, anon-rss:9948kB, file-rss:5656kB, shmem-rss:0kB, UID:1000 pgtables:80kB oom_score_adj:992
+[ 3605.913536] Memory cgroup out of memory: Killed process 99577 (python) total-vm:67460kB, anon-rss:44120kB, file-rss:3572kB, shmem-rss:0kB, UID:1000 pgtables:164kB oom_score_adj:992
+[ 3605.913555] Memory cgroup out of memory: Killed process 99578 (python) total-vm:67460kB, anon-rss:44120kB, file-rss:3380kB, shmem-rss:0kB, UID:1000 pgtables:164kB oom_score_adj:992
+[ 3605.913581] Memory cgroup out of memory: Killed process 99579 (python) total-vm:67460kB, anon-rss:44120kB, file-rss:3380kB, shmem-rss:0kB, UID:1000 pgtables:164kB oom_score_adj:992
+[ 3605.913636] Memory cgroup out of memory: Killed process 99580 (python) total-vm:67460kB, anon-rss:44124kB, file-rss:3044kB, shmem-rss:0kB, UID:1000 pgtables:164kB oom_score_adj:992
+
+$ kubectl -n hw5 describe job pairs-oom | sed -n '/^Pods Statuses/p; /^Events:/,$p'
+Pods Statuses:    0 Active (0 Ready) / 0 Succeeded / 2 Failed
+Events:
+  Type     Reason                Age   From            Message
+  ----     ------                ----  ----            -------
+  Normal   SuccessfulCreate      14s   job-controller  Created pod: pairs-oom-kk7wv
+  Normal   SuccessfulCreate      3s    job-controller  Created pod: pairs-oom-5mvsl
+  Warning  BackoffLimitExceeded  0s    job-controller  Job has reached the specified backoff limit
+
+$ kubectl -n hw5 get job pairs-oom -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}: {.message}{"\n"}{end}'
+FailureTarget=True BackoffLimitExceeded: Job has reached the specified backoff limit
+Failed=True BackoffLimitExceeded: Job has reached the specified backoff limit
+
+# ===== 2. Замер пика: предел 1Gi, 5 запусков подряд (completions=5) =====
+
+$ kubectl apply -f k8s/memory/pairs-measure.yaml
+job.batch/pairs-measure created
+
+$ kubectl -n hw5 wait --for=condition=complete job/pairs-measure --timeout=300s
+job.batch/pairs-measure condition met
+
+$ kubectl -n hw5 get job pairs-measure; kubectl -n hw5 get pods -l run=measure -o wide
+NAME            STATUS     COMPLETIONS   DURATION   AGE
+pairs-measure   Complete   5/5           24s        25s
+NAME                  READY   STATUS      RESTARTS   AGE   IP           NODE          NOMINATED NODE   READINESS GATES
+pairs-measure-bhdkw   0/1     Completed   0          25s   10.244.1.4   hw5-worker2   <none>           <none>
+pairs-measure-cp4hs   0/1     Completed   0          16s   10.244.1.6   hw5-worker2   <none>           <none>
+pairs-measure-flm6z   0/1     Completed   0          21s   10.244.1.5   hw5-worker2   <none>           <none>
+pairs-measure-m6798   0/1     Completed   0          6s    10.244.1.8   hw5-worker2   <none>           <none>
+pairs-measure-vgl7l   0/1     Completed   0          11s   10.244.1.7   hw5-worker2   <none>           <none>
+
+$ grep -E '^### |^\[mem|^MEM|^время' logs/jobs/pairs-measure.log
+### pairs-measure-bhdkw
+[mem   0.0s] current=10.2 MiB anon=8.9 MiB file=0.0 MiB
+[mem   0.1s] current=26.0 MiB anon=25.0 MiB file=0.0 MiB
+[mem   0.2s] current=32.6 MiB anon=31.7 MiB file=0.0 MiB
+[mem   0.3s] current=37.5 MiB anon=36.0 MiB file=0.0 MiB
+[mem   0.5s] current=56.3 MiB anon=52.6 MiB file=0.0 MiB
+[mem   0.6s] current=125.5 MiB anon=110.6 MiB file=0.3 MiB
+[mem   0.7s] current=121.6 MiB anon=112.1 MiB file=0.6 MiB
+[mem   0.8s] current=62.3 MiB anon=56.1 MiB file=1.8 MiB
+[mem   0.9s] current=61.8 MiB anon=56.1 MiB file=1.8 MiB
+[mem   1.0s] current=62.0 MiB anon=56.1 MiB file=1.8 MiB
+[mem   1.1s] current=62.2 MiB anon=56.1 MiB file=1.8 MiB
+[mem   1.3s] current=62.0 MiB anon=56.1 MiB file=1.8 MiB
+[mem   1.4s] current=61.9 MiB anon=56.1 MiB file=1.8 MiB
+[mem   1.5s] current=61.9 MiB anon=56.1 MiB file=1.8 MiB
+[mem   1.6s] current=61.7 MiB anon=56.1 MiB file=1.8 MiB
+время, с: старт воркеров 0.013, map 0.242, reduce 0.003, выгрузка 0.361, всего 0.945
+MEM peak=127.2 MiB (memory.peak), max sampled current=125.5 MiB, anon=112.3 MiB, file=1.8 MiB; events oom=0 oom_kill=0 max=0 high=0; exit 0, 1.71 s
+### pairs-measure-flm6z
+[mem   0.0s] current=10.3 MiB anon=9.0 MiB file=0.0 MiB
+[mem   0.1s] current=25.9 MiB anon=25.0 MiB file=0.0 MiB
+[mem   0.2s] current=27.6 MiB anon=26.1 MiB file=0.0 MiB
+[mem   0.4s] current=32.7 MiB anon=31.6 MiB file=0.0 MiB
+[mem   0.5s] current=37.3 MiB anon=36.0 MiB file=0.0 MiB
+[mem   0.6s] current=40.2 MiB anon=39.2 MiB file=0.0 MiB
+[mem   0.7s] current=105.3 MiB anon=100.1 MiB file=0.0 MiB
+[mem   0.8s] current=122.6 MiB anon=110.4 MiB file=0.3 MiB
+[mem   0.9s] current=119.0 MiB anon=111.4 MiB file=0.6 MiB
+[mem   1.0s] current=61.1 MiB anon=56.1 MiB file=1.8 MiB
+[mem   1.1s] current=61.1 MiB anon=56.1 MiB file=1.8 MiB
+[mem   1.2s] current=61.4 MiB anon=56.1 MiB file=1.8 MiB
+[mem   1.4s] current=62.1 MiB anon=56.1 MiB file=1.8 MiB
+[mem   1.5s] current=61.1 MiB anon=56.1 MiB file=1.8 MiB
+[mem   1.6s] current=61.3 MiB anon=56.1 MiB file=1.8 MiB
+[mem   1.7s] current=61.1 MiB anon=56.0 MiB file=1.8 MiB
+время, с: старт воркеров 0.018, map 0.238, reduce 0.003, выгрузка 0.368, всего 1.088
+[mem   1.8s] current=60.0 MiB anon=56.0 MiB file=0.5 MiB
+MEM peak=125.8 MiB (memory.peak), max sampled current=122.9 MiB, anon=112.5 MiB, file=1.8 MiB; events oom=0 oom_kill=0 max=0 high=0; exit 0, 1.85 s
+### pairs-measure-cp4hs
+[mem   0.0s] current=10.5 MiB anon=9.6 MiB file=0.0 MiB
+[mem   0.1s] current=26.2 MiB anon=25.0 MiB file=0.0 MiB
+[mem   0.2s] current=33.0 MiB anon=31.6 MiB file=0.0 MiB
+[mem   0.3s] current=37.8 MiB anon=36.0 MiB file=0.0 MiB
+[mem   0.4s] current=53.5 MiB anon=50.5 MiB file=0.0 MiB
+[mem   0.6s] current=123.3 MiB anon=109.9 MiB file=0.2 MiB
+[mem   0.7s] current=120.5 MiB anon=111.7 MiB file=0.6 MiB
+[mem   0.8s] current=62.0 MiB anon=55.8 MiB file=1.8 MiB
+[mem   0.9s] current=61.7 MiB anon=55.8 MiB file=1.8 MiB
+[mem   1.0s] current=61.4 MiB anon=55.8 MiB file=1.8 MiB
+[mem   1.1s] current=61.6 MiB anon=55.8 MiB file=1.8 MiB
+[mem   1.2s] current=61.4 MiB anon=55.8 MiB file=1.8 MiB
+[mem   1.4s] current=61.3 MiB anon=56.0 MiB file=1.8 MiB
+[mem   1.5s] current=61.5 MiB anon=56.0 MiB file=1.8 MiB
+[mem   1.6s] current=61.8 MiB anon=56.0 MiB file=1.8 MiB
+[mem   1.7s] current=61.5 MiB anon=56.0 MiB file=1.8 MiB
+время, с: старт воркеров 0.012, map 0.232, reduce 0.002, выгрузка 0.369, всего 0.941
+MEM peak=126.2 MiB (memory.peak), max sampled current=123.7 MiB, anon=112.3 MiB, file=1.8 MiB; events oom=0 oom_kill=0 max=0 high=0; exit 0, 1.76 s
+### pairs-measure-vgl7l
+[mem   0.0s] current=10.2 MiB anon=9.0 MiB file=0.0 MiB
+[mem   0.1s] current=25.8 MiB anon=25.0 MiB file=0.0 MiB
+[mem   0.2s] current=32.8 MiB anon=31.6 MiB file=0.0 MiB
+[mem   0.3s] current=37.5 MiB anon=36.1 MiB file=0.0 MiB
+[mem   0.4s] current=49.9 MiB anon=46.8 MiB file=0.0 MiB
+[mem   0.6s] current=124.9 MiB anon=109.5 MiB file=0.2 MiB
+[mem   0.7s] current=120.9 MiB anon=111.4 MiB file=0.6 MiB
+[mem   0.8s] current=62.2 MiB anon=55.8 MiB file=1.8 MiB
+[mem   0.9s] current=61.9 MiB anon=55.8 MiB file=1.8 MiB
+[mem   1.0s] current=61.4 MiB anon=55.8 MiB file=1.8 MiB
+[mem   1.1s] current=61.4 MiB anon=55.8 MiB file=1.8 MiB
+[mem   1.2s] current=61.1 MiB anon=55.8 MiB file=1.8 MiB
+[mem   1.4s] current=61.1 MiB anon=55.8 MiB file=1.8 MiB
+[mem   1.5s] current=61.1 MiB anon=56.0 MiB file=1.8 MiB
+[mem   1.6s] current=61.1 MiB anon=56.0 MiB file=1.8 MiB
+[mem   1.7s] current=61.1 MiB anon=56.0 MiB file=1.8 MiB
+время, с: старт воркеров 0.012, map 0.236, reduce 0.002, выгрузка 0.423, всего 1.001
+MEM peak=125.7 MiB (memory.peak), max sampled current=124.9 MiB, anon=111.4 MiB, file=1.8 MiB; events oom=0 oom_kill=0 max=0 high=0; exit 0, 1.81 s
+### pairs-measure-m6798
+[mem   0.0s] current=10.3 MiB anon=9.6 MiB file=0.0 MiB
+[mem   0.1s] current=25.8 MiB anon=25.0 MiB file=0.0 MiB
+[mem   0.2s] current=33.8 MiB anon=31.7 MiB file=0.0 MiB
+[mem   0.3s] current=39.3 MiB anon=37.8 MiB file=0.0 MiB
+[mem   0.4s] current=56.1 MiB anon=52.6 MiB file=0.0 MiB
+[mem   0.6s] current=121.8 MiB anon=110.0 MiB file=0.2 MiB
+[mem   0.7s] current=120.7 MiB anon=111.7 MiB file=0.6 MiB
+[mem   0.8s] current=62.6 MiB anon=55.8 MiB file=1.8 MiB
+[mem   0.9s] current=61.9 MiB anon=55.8 MiB file=1.8 MiB
+[mem   1.0s] current=61.7 MiB anon=56.1 MiB file=1.8 MiB
+[mem   1.1s] current=61.2 MiB anon=56.1 MiB file=1.8 MiB
+[mem   1.2s] current=61.4 MiB anon=56.1 MiB file=1.8 MiB
+[mem   1.4s] current=61.4 MiB anon=56.1 MiB file=1.8 MiB
+[mem   1.5s] current=61.4 MiB anon=56.1 MiB file=1.8 MiB
+[mem   1.6s] current=61.4 MiB anon=56.0 MiB file=1.8 MiB
+[mem   1.7s] current=61.4 MiB anon=56.0 MiB file=1.8 MiB
+время, с: старт воркеров 0.013, map 0.244, reduce 0.002, выгрузка 0.433, всего 1.004
+MEM peak=127.3 MiB (memory.peak), max sampled current=125.8 MiB, anon=112.3 MiB, file=1.8 MiB; events oom=0 oom_kill=0 max=0 high=0; exit 0, 1.75 s
+
+# ===== Подбор предела: пик 127.3 MiB -> предел = ceil(пик * 1.25 / 16 MiB) * 16 MiB = 160Mi =====
+
+$ peak pairs-measure | python3 -c 'import sys,statistics as s; v=[float(x) for x in sys.stdin]; print(f"memory.peak по 5 запускам, MiB: {v}; max {max(v)}, среднее {s.mean(v):.1f}, ст.откл. {s.stdev(v):.1f}")'
+memory.peak по 5 запускам, MiB: [127.2, 125.8, 126.2, 125.7, 127.3]; max 127.3, среднее 126.4, ст.откл. 0.8
+
+$ echo "пик 127.3 MiB, запас 25% -> 159.1 MiB, округление вверх до 16 MiB -> 160Mi (requests.memory = limits.memory)"
+пик 127.3 MiB, запас 25% -> 159.1 MiB, округление вверх до 16 MiB -> 160Mi (requests.memory = limits.memory)
+
+# ===== 3. Задание с подобранным пределом 160Mi =====
+
+$ grep -A7 'resources:' k8s/memory/pairs-tuned.yaml
+          resources:
+            requests:
+              cpu: "2"
+              memory: 160Mi
+            limits:
+              cpu: "4"
+              memory: 160Mi
+
+$ kubectl apply -f k8s/memory/pairs-tuned.yaml
+job.batch/pairs-tuned created
+
+$ kubectl -n hw5 wait --for=condition=complete job/pairs-tuned --timeout=180s
+job.batch/pairs-tuned condition met
+
+$ kubectl -n hw5 get job pairs-tuned; kubectl -n hw5 get pods -l run=tuned -o wide
+NAME          STATUS     COMPLETIONS   DURATION   AGE
+pairs-tuned   Complete   1/1           4s         5s
+NAME                READY   STATUS      RESTARTS   AGE   IP           NODE          NOMINATED NODE   READINESS GATES
+pairs-tuned-n9mtm   0/1     Completed   0          5s    10.244.1.9   hw5-worker2   <none>           <none>
+
+$ podlogs hw5 run=tuned pairs-tuned
+### pairs-tuned-n9mtm
+pod pairs-tuned-n9mtm узел hw5-worker2: requests cpu=2000m memory=160Mi, limits cpu=4000m memory=160Mi; cgroup memory.max=160.0 MiB, memory.oom.group=1, cpu.max=400000 100000
+[mem   0.0s] current=10.7 MiB anon=9.6 MiB file=0.0 MiB
+[mem   0.1s] current=26.3 MiB anon=25.4 MiB file=0.0 MiB
+[mem   0.2s] current=33.1 MiB anon=32.0 MiB file=0.0 MiB
+[mem   0.3s] current=37.8 MiB anon=36.7 MiB file=0.0 MiB
+[mem   0.4s] current=56.6 MiB anon=52.9 MiB file=0.0 MiB
+вход s3://hh-lake/raw/hh/all_vacancies.csv: 47339239 байт; словарь: 57 навыков; impl=v2
+сплитов M=12 по 4 МБ, редьюсеров R=4, воркеров W=4
+[  0.01s] запущено воркеров: 4, pid [12, 13, 14, 15]
+[mem   0.5s] current=125.0 MiB anon=110.3 MiB file=0.1 MiB
+[mem   0.6s] current=120.6 MiB anon=112.1 MiB file=0.6 MiB
+[mem   0.8s] current=61.4 MiB anon=55.7 MiB file=1.7 MiB
+[mem   0.9s] current=61.4 MiB anon=56.4 MiB file=1.7 MiB
+[mem   1.0s] current=61.4 MiB anon=56.4 MiB file=1.7 MiB
+[mem   1.1s] current=61.6 MiB anon=56.4 MiB file=1.7 MiB
+[mem   1.2s] current=61.8 MiB anon=56.4 MiB file=1.7 MiB
+[mem   1.3s] current=61.5 MiB anon=56.4 MiB file=1.7 MiB
+[mem   1.4s] current=61.5 MiB anon=56.3 MiB file=1.7 MiB
+[mem   1.5s] current=61.3 MiB anon=56.3 MiB file=1.7 MiB
+
+счётчики: прочитано 47429362 байт за 23 GET (из них дочитываний строки за границей чанка: 11), объект 47339239 байт
+  строк-записей: 68584, вакансий варианта: 1815, из них с навыками: 1792
+  навыков в вакансии -> число вакансий: {0: 23, 1: 51, 2: 185, 3: 303, 4: 401, 5: 345, 6: 284, 7: 137, 8: 43, 9: 24, 10: 15, 11: 2, 12: 2}
+  map: выдано пар (ключ,1) 47976, записей в shuffle 17742 (851254 байт)
+  отказов: map 0, reduce 0, перезапущено воркеров 0
+ k  сочетаний выдано  разных ключей  сумма частот
+ 1              8078             57          8078
+ 2             17072           1227         17072
+ 3             22826           6630         22826
+время, с: старт воркеров 0.013, map 0.236, reduce 0.002, выгрузка 0.403, всего 0.959
+результат: s3://hh-lake/results/k8s/tuned/{skills_k1.csv,pairs_k2.csv,triples_k3.csv}
+BENCH {"impl": "v2", "chunk_mb": 4.0, "workers": 4, "time_s": {"workers_start": 0.013, "map": 0.236, "reduce": 0.002, "output": 0.403, "total": 0.959}, "variant_vacancies": 1815}
+[mem   1.6s] current=60.0 MiB anon=56.3 MiB file=0.4 MiB
+MEM peak=126.7 MiB (memory.peak), max sampled current=126.0 MiB, anon=112.8 MiB, file=1.7 MiB; events oom=0 oom_kill=0 max=0 high=0; exit 0, 1.66 s
+TOP-10 пар:
+TOP  1. C + C++: 424
+TOP  2. C++ + Linux: 386
+TOP  3. C++ + Алгоритмы и структуры данных: 258
+TOP  4. C++ + Qt: 223
+TOP  5. C++ + Многопоточность: 188
+TOP  6. C++ + Архитектура ПО: 187
+TOP  7. C + Linux: 186
+TOP  8. C++ + STL: 182
+TOP  9. C++ + Оптимизация производительности: 170
+TOP 10. C++ + Сети TCP/IP: 168
+
+$ fetch s3host results/k8s/tuned tuned
+total 784
+-rw-r--r--@ 1 admin  staff   45282 Nov 26 20:11 pairs_k2.csv
+-rw-r--r--@ 1 admin  staff    1178 Nov 26 20:11 skills_k1.csv
+-rw-r--r--@ 1 admin  staff  346127 Nov 26 20:11 triples_k3.csv
+
+$ python3 src/compare.py ../hw3/results/mapreduce results/tuned
+results/tuned/skills_k1.csv                строк    57  md5 ba8cd64cb8d43fc055564ae9d3235127  СОВПАДАЕТ с ../hw3/results/mapreduce/skills_k1.csv
+results/tuned/pairs_k2.csv                 строк  1227  md5 371b9244114b55993c0b8673787cc1fc  СОВПАДАЕТ с ../hw3/results/mapreduce/pairs_k2.csv
+results/tuned/triples_k3.csv               строк  6630  md5 4bdf614b7fdc692ca69e533b5fb5cb94  СОВПАДАЕТ с ../hw3/results/mapreduce/triples_k3.csv
+
+Топ-10 пар: ../hw3/results/mapreduce | results/tuned
+ 1. C + C++: 424 | 424  =
+ 2. C++ + Linux: 386 | 386  =
+ 3. C++ + Алгоритмы и структуры данных: 258 | 258  =
+ 4. C++ + Qt: 223 | 223  =
+ 5. C++ + Многопоточность: 188 | 188  =
+ 6. C++ + Архитектура ПО: 187 | 187  =
+ 7. C + Linux: 186 | 186  =
+ 8. C++ + STL: 182 | 182  =
+ 9. C++ + Оптимизация производительности: 170 | 170  =
+10. C++ + Сети TCP/IP: 168 | 168  =
+ИТОГ: все файлы побайтно совпадают с ДЗ-3
+
+# ===== 4. Граница: пределы между 64Mi и подобранным =====
+
+$ for r in oom sweep-80 sweep-96 sweep-112 sweep-128 tuned measure; do kubectl -n hw5 get pods -l run=$r --no-headers -o custom-columns='POD:.metadata.name,LIMIT:.spec.containers[0].resources.limits.memory,RESULT:.status.containerStatuses[0].state.terminated.reason,EXIT:.status.containerStatuses[0].state.terminated.exitCode' | head -1; done
+pairs-oom-5mvsl   64Mi   OOMKilled   137
+pairs-sweep-80-smzzz   80Mi   OOMKilled   137
+pairs-sweep-96-sxmx9   96Mi   OOMKilled   137
+pairs-sweep-112-d4kgv   112Mi   OOMKilled   137
+pairs-sweep-128-ghwb9   128Mi   Completed   0
+pairs-tuned-n9mtm   160Mi   Completed   0
+pairs-measure-bhdkw   1Gi   Completed   0
+
+$ grep -H '^MEM' logs/jobs/pairs-sweep-*.log logs/jobs/pairs-tuned.log
+logs/jobs/pairs-sweep-128.log:MEM peak=127.7 MiB (memory.peak), max sampled current=126.7 MiB, anon=112.1 MiB, file=1.7 MiB; events oom=0 oom_kill=0 max=0 high=0; exit 0, 1.94 s
+logs/jobs/pairs-tuned.log:MEM peak=126.7 MiB (memory.peak), max sampled current=126.0 MiB, anon=112.8 MiB, file=1.7 MiB; events oom=0 oom_kill=0 max=0 high=0; exit 0, 1.66 s

@@ -1,0 +1,58 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${NAME}
+  namespace: ${NS}
+spec:
+  completionMode: Indexed
+  completions: ${PARTS}
+  parallelism: ${PARALLELISM}
+  backoffLimit: 0
+  podFailurePolicy:
+    rules:
+      - action: Ignore
+        onPodConditions:
+          - type: DisruptionTarget
+  template:
+    metadata:
+      labels:
+        app: ${NAME}
+    spec:
+      restartPolicy: Never
+      priorityClassName: "${PRIORITY}"
+      nodeSelector:
+        hw5/pool: batch
+      containers:
+        - name: part
+          image: hw5/skills:1.0
+          imagePullPolicy: Never
+          command: ["python", "src/k8s_part.py"]
+          envFrom:
+            - secretRef:
+                name: s3-creds
+          env:
+            - name: AWS_ENDPOINT_URL
+              value: http://rustfs.s3.svc.cluster.local:9000
+            - name: PARTS
+              value: "${PARTS}"
+            - name: OUT
+              value: results/k8s/${NAME}/parts
+            - name: HOLD_SECONDS
+              value: "${HOLD}"
+            - name: PRIORITY
+              value: "${PRIORITY}"
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          resources:
+            requests:
+              cpu: "1"
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 128Mi

@@ -1,0 +1,75 @@
+\section{Соответствие YARN, Mesos и Kubernetes}
+
+\begin{table}[H]
+\centering\small
+\caption{Что чему соответствует}
+\label{tab:map}
+\begin{tabular}{p{3.3cm}p{4.2cm}p{4.2cm}p{4.2cm}}
+\toprule
+Роль & YARN & Mesos & Kubernetes \\
+\midrule
+Хранит состояние кластера и принимает задания & ResourceManager (ApplicationsManager) & Mesos master (+ ZooKeeper для выбора лидера) & kube-apiserver + etcd \\
+Решает, где запустить & Scheduler внутри RM (Capacity/Fair) & два уровня: аллокатор мастера (DRF) делает предложения, планировщик фреймворка выбирает & kube-scheduler (фильтры, оценка, вытеснение) \\
+Агент на узле & NodeManager & Mesos agent & kubelet + containerd \\
+Единица выделения & контейнер (memory-mb, vcores) & задача с ресурсами из предложения (cpus, mem) & под (requests/limits) \\
+Логика одного приложения & ApplicationMaster: просит контейнеры, перезапускает упавшие & планировщик фреймворка (Spark, Marathon, Aurora) & контроллер: Job, StatefulSet; в работе --- Job controller \\
+Разделение между командами & очереди Capacity/Fair Scheduler & роли: веса, квоты, резервирования & namespace + ResourceQuota, LimitRange; очереди --- Kueue \\
+Приоритет и вытеснение & приоритет приложений, вытеснение между очередями (ProportionalCapacityPreemptionPolicy) & в ядре нет; revocable-ресурсы, вытеснение во фреймворке (Aurora) & PriorityClass, вытеснение в kube-scheduler \\
+Предел памяти & NodeManager убивает контейнер сверх pmem (статус $-104$) или cgroups & cgroups-изолятор, задача TASK\_FAILED с причиной CONTAINER\_LIMITATION\_MEMORY & cgroup memory.max, OOMKilled, код 137 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{1. Кто в Kubernetes делает работу ResourceManager, NodeManager и ApplicationMaster?}
+ResourceManager в YARN совмещает две роли: хранит состояние приложений и планирует. В Kubernetes их разделили.
+Состояние лежит в kube-apiserver и etcd, планирует отдельный процесс kube-scheduler. Он только записывает в под \code{nodeName},
+остальное делают другие компоненты. NodeManager соответствует kubelet: он запускает контейнеры через containerd, задаёт cgroup
+(в работе видно \code{memory.max=160 MiB} и \code{cpu.max=400000 100000} у пода) и сообщает статус.
+У ApplicationMaster нет прямого аналога в виде процесса приложения. Его обязанности выполняет контроллер. Job controller создаёт поды
+по \code{completions}/\code{parallelism}, считает неудачи (\code{backoffLimit}, \code{backoffLimitPerIndex}), раздаёт индексы частей.
+MapReduce AM делает то же с InputSplit: просит контейнер на сплит и повторяет упавшую попытку до \code{mapreduce.map.maxattempts}.
+Мой Indexed Job повторяет эту схему: часть $i$ из $N$ --- это байтовый диапазон файла, как сплит в Hadoop.
+
+\paragraph{2. Чем планирование Mesos отличается от YARN и Kubernetes?}
+YARN и Kubernetes планируют централизованно. Приложение заявляет, сколько ему нужно (ResourceRequest у YARN, requests пода у
+Kubernetes), а узел выбирает планировщик кластера. Mesos планирует в два уровня. Мастер не знает, что нужно задаче: аллокатор по DRF
+предлагает фреймворку свободные ресурсы узла (resource offer). Фреймворк сам решает, какие задачи запустить на этом предложении, а от
+остального отказывается. Отсюда плюс Mesos --- разные фреймворки со своей логикой на одном кластере. Минус в том, что фреймворк видит
+только то, что ему предложили, и ради локальности данных или большой задачи вынужден ждать или отказываться от предложений.
+В Kubernetes нужный эффект достигается иначе. Логика своих приложений пишется контроллерами и операторами, а планировщик один,
+но расширяется плагинами или вторым планировщиком через \code{schedulerName}.
+
+\paragraph{3. Что в YARN и Mesos соответствует requests и limits?}
+В YARN контейнер получает один размер памяти: выделенное и есть предел. NodeManager проверяет физическую (и виртуальную) память
+процесса и убивает контейнер сверх неё с сообщением \emph{running beyond physical memory limits}. Vcores без cgroups не
+ограничиваются никак. С cgroups это доли CPU, и сверху они не ограничивают, пока не включён \code{strict-resource-usage}. В Mesos ресурсы задачи берутся из предложения. Память задаётся жёстким пределом
+cgroups, CPU --- долями или квотой CFS. В Kubernetes заявка и предел разделены. Заявку видит планировщик, по ней он ищет узел
+(отсюда Pending в разделе~\ref{sec:cpu}). Предел видит ядро на узле: превысил память --- OOMKilled. Это я и наблюдал при пределе
+64Mi. Отдельные заявка и предел дают классы QoS: у задачи с подобранным пределом requests.memory = limits.memory, CPU 2 против 4 --- Burstable.
+
+\paragraph{4. Где аналог очередей YARN и что делает квота Kubernetes?}
+Очереди Capacity Scheduler дают команде гарантированную долю кластера. Пока соседи простаивают, очередь может занять больше
+(\code{maximum-capacity}), а заявки сверх доступного ждут в очереди. ResourceQuota устроена проще. Это жёсткий потолок суммы
+requests/limits пространства имён, и проверяется он при создании пода в admission. Пода сверх квоты просто нет: API отвечает
+\code{Forbidden: exceeded quota}. Job controller повторяет попытки, и в разделе~\ref{sec:quota} при parallelism=4 работало не больше двух
+частей одновременно. Занимать простаивающее у соседей квота не умеет. Аналог очереди с гарантией и заимствованием в Kubernetes
+--- Kueue (ClusterQueue, cohort) поверх Job. В Mesos аналог очереди --- роль. Квота роли --- гарантия и предел, веса задают долю в
+DRF, резервирования закрепляют ресурсы узлов за ролью.
+
+\paragraph{5. Как устроено вытеснение?}
+В YARN вытеснение работает между очередями. Монитор Capacity Scheduler видит, что очередь получает меньше гарантированного, и
+забирает контейнеры у очередей, занявших больше своей доли. Сначала AM получает PreemptionMessage и может сам отдать контейнеры,
+после тайм-аута их убивают. В Kubernetes вытеснение работает по приоритету пода. Если под с высоким PriorityClass не помещается,
+планировщик ищет узел, где удаление подов с меньшим приоритетом освобождает место, и ставит им условие
+\code{DisruptionTarget}/\code{PreemptionByScheduler}. Сам вытесняющий под получает \code{nominatedNodeName}. В Mesos общего
+вытеснения по приоритету нет. Есть revocable-ресурсы (oversubscription), которые можно отобрать, и вытеснение внутри фреймворка:
+Aurora вытесняет непроизводственные задачи ради производственных. Что потеряно, решает приложение. В YARN это перезапуск задачи
+AM, в Kubernetes --- Job controller. Правило \code{podFailurePolicy: Ignore} для \code{DisruptionTarget} не засчитывает вытеснение в
+\code{backoffLimit=0}, и низкоприоритетная задача доделалась.
+
+\paragraph{6. Что происходит с задачей, которой не хватило ресурсов?}
+В YARN заявка AM висит в очереди, приложение остаётся в ACCEPTED (ждёт контейнер под AM) или RUNNING с невыданными контейнерами.
+Контейнеры выдаются по heartbeat узлов, когда место освобождается. В Mesos задачи не запускаются, пока фреймворку не придёт
+подходящее предложение, и копятся в его собственной очереди. В Kubernetes под остаётся Pending с событием
+\code{FailedScheduling: Insufficient cpu}. Планировщик повторяет попытку, когда в кластере что-то меняется. В эксперименте
+\code{pairs-wait} ждал \WaitSec{}~с, пока фоновая задача не освободила процессор.

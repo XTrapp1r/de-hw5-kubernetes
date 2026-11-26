@@ -1,0 +1,10 @@
+### pairs-sweep-112-d4kgv
+pod pairs-sweep-112-d4kgv узел hw5-worker2: requests cpu=2000m memory=112Mi, limits cpu=4000m memory=112Mi; cgroup memory.max=112.0 MiB, memory.oom.group=1, cpu.max=400000 100000
+[mem   0.0s] current=10.3 MiB anon=8.9 MiB file=0.0 MiB
+[mem   0.1s] current=27.1 MiB anon=25.0 MiB file=0.0 MiB
+[mem   0.2s] current=32.7 MiB anon=32.2 MiB file=0.0 MiB
+[mem   0.3s] current=39.9 MiB anon=38.5 MiB file=0.0 MiB
+вход s3://hh-lake/raw/hh/all_vacancies.csv: 47339239 байт; словарь: 57 навыков; impl=v2
+сплитов M=12 по 4 МБ, редьюсеров R=4, воркеров W=4
+[mem   0.4s] current=95.4 MiB anon=89.6 MiB file=0.0 MiB
+[  0.01s] запущено воркеров: 4, pid [12, 13, 14, 15]

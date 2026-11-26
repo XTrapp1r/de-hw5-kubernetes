@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: no-limits
+  namespace: team-a
+spec:
+  restartPolicy: Never
+  containers:
+    - name: pairs
+      image: hw5/skills:1.0
+      imagePullPolicy: Never
+      command: ["python", "-c", "print('hello')"]

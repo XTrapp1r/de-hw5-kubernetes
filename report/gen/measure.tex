@@ -1,0 +1,29 @@
+\begin{Verbatim}
+$ cat logs/jobs/pairs-measure.log   # первый под целиком, у остальных строка MEM
+### pairs-measure-bhdkw
+pod pairs-measure-bhdkw узел hw5-worker2: requests cpu=2000m memory=1024Mi, limits cpu=4000m memory=1024Mi; cgroup memory.max=1024.0 MiB, memory.oom.group=1, cpu.max=400000 100000
+[mem   0.0s] current=10.2 MiB anon=8.9 MiB file=0.0 MiB
+[mem   0.1s] current=26.0 MiB anon=25.0 MiB file=0.0 MiB
+[mem   0.2s] current=32.6 MiB anon=31.7 MiB file=0.0 MiB
+[mem   0.3s] current=37.5 MiB anon=36.0 MiB file=0.0 MiB
+[mem   0.5s] current=56.3 MiB anon=52.6 MiB file=0.0 MiB
+[mem   0.6s] current=125.5 MiB anon=110.6 MiB file=0.3 MiB
+[mem   0.7s] current=121.6 MiB anon=112.1 MiB file=0.6 MiB
+[mem   0.8s] current=62.3 MiB anon=56.1 MiB file=1.8 MiB
+[mem   0.9s] current=61.8 MiB anon=56.1 MiB file=1.8 MiB
+[mem   1.0s] current=62.0 MiB anon=56.1 MiB file=1.8 MiB
+время, с: старт воркеров 0.013, map 0.242, reduce 0.003, выгрузка 0.361, всего 0.945
+MEM peak=127.2 MiB (memory.peak), max sampled current=125.5 MiB, anon=112.3 MiB, file=1.8 MiB; events oom=0 oom_kill=0 max=0 high=0; exit 0, 1.71 s
+### pairs-measure-flm6z
+MEM peak=125.8 MiB (memory.peak), max sampled current=122.9 MiB, anon=112.5 MiB, file=1.8 MiB; events oom=0 oom_kill=0 max=0 high=0; exit 0, 1.85 s
+### pairs-measure-cp4hs
+MEM peak=126.2 MiB (memory.peak), max sampled current=123.7 MiB, anon=112.3 MiB, file=1.8 MiB; events oom=0 oom_kill=0 max=0 high=0; exit 0, 1.76 s
+### pairs-measure-vgl7l
+MEM peak=125.7 MiB (memory.peak), max sampled current=124.9 MiB, anon=111.4 MiB, file=1.8 MiB; events oom=0 oom_kill=0 max=0 high=0; exit 0, 1.81 s
+### pairs-measure-m6798
+MEM peak=127.3 MiB (memory.peak), max sampled current=125.8 MiB, anon=112.3 MiB, file=1.8 MiB; events oom=0 oom_kill=0 max=0 high=0; exit 0, 1.75 s
+$ peak pairs-measure | python3 -c 'import sys,statistics as s; v=[float(x) for x in sys.stdin]; print(f"memory.peak по 5 запускам, MiB: {v}; max {max(v)}, среднее {s.mean(v):.1f}, ст.откл. {s.stdev(v):.1f}")'
+memory.peak по 5 запускам, MiB: [127.2, 125.8, 126.2, 125.7, 127.3]; max 127.3, среднее 126.4, ст.откл. 0.8
+$ echo "пик 127.3 MiB, запас 25% -> 159.1 MiB, округление вверх до 16 MiB -> 160Mi (requests.memory = limits.memory)"
+пик 127.3 MiB, запас 25% -> 159.1 MiB, округление вверх до 16 MiB -> 160Mi (requests.memory = limits.memory)
+\end{Verbatim}

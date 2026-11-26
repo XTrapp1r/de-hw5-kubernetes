@@ -1,0 +1,31 @@
+\begin{Verbatim}
+$ times hw5 app=pairs-parts
+t=0: 20:13:18
+POD                                  PRIO NODE         создан назначен ожидание  старт  конец  ИТОГ
+pairs-parts-0-gvshx                     0 hw5-worker        0        0        0      1      2  Completed (exit 0)
+pairs-parts-1-7nl7w                     0 hw5-worker2       0        0        0      1      2  Completed (exit 0)
+pairs-parts-2-8tjlw                     0 hw5-worker        0        0        0      1      2  Completed (exit 0)
+pairs-parts-3-t86qt                     0 hw5-worker2       0        0        0      1      2  Completed (exit 0)
+pairs-parts-4-mmptp                     0 hw5-worker        3        3        0      4      5  Completed (exit 0)
+pairs-parts-5-rc494                     0 hw5-worker2       3        3        0      4      5  Completed (exit 0)
+pairs-parts-6-gg2x5                     0 hw5-worker        4        4        0      5      6  Completed (exit 0)
+pairs-parts-7-lfgv9                     0 hw5-worker2       4        4        0      5      6  Completed (exit 0)
+подов 8, завершённых 8
+$ python3 src/concurrency.py logs/05_parallel_watch.log pairs-parts
+максимум одновременно работавших подов pairs-parts*: 4 (впервые в 20:13:19.719, по журналу наблюдения logs/05_parallel_watch.log)
+$ podlogs hw5 job-name=pairs-merge pairs-merge
+частей 8, по узлам {'hw5-worker': 4, 'hw5-worker2': 4}; вакансий C/C++ 1815; разных навыков 57, пар 1227, троек 6630 -> s3://hh-lake/results/k8s/parallel/
+TOP-10 пар:
+TOP  1. C + C++: 424
+TOP  2. C++ + Linux: 386
+TOP  3. C++ + Алгоритмы и структуры данных: 258
+TOP  4. C++ + Qt: 223
+TOP  5. C++ + Многопоточность: 188
+TOP  6. C++ + Архитектура ПО: 187
+TOP  7. C + Linux: 186
+TOP  8. C++ + STL: 182
+TOP  9. C++ + Оптимизация производительности: 170
+TOP 10. C++ + Сети TCP/IP: 168
+$ python3 src/compare.py ../hw3/results/mapreduce results/parallel
+ИТОГ: все файлы побайтно совпадают с ДЗ-3
+\end{Verbatim}

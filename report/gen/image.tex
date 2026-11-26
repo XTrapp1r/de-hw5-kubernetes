@@ -1,0 +1,21 @@
+\begin{Verbatim}
+$ md5 -r src/mrlib.py src/mr_skills.py ../hw3/src/mrlib.py ../hw3/src/mr_skills.py
+ede76869a0f898b302365d2776e468db src/mrlib.py
+be9706d7519e030b5364aa481dd2b411 src/mr_skills.py
+ede76869a0f898b302365d2776e468db ../hw3/src/mrlib.py
+be9706d7519e030b5364aa481dd2b411 ../hw3/src/mr_skills.py
+$ diff -s src/mr_skills.py ../hw3/src/mr_skills.py; diff -s src/mrlib.py ../hw3/src/mrlib.py
+Files src/mr_skills.py and ../hw3/src/mr_skills.py are identical
+Files src/mrlib.py and ../hw3/src/mrlib.py are identical
+$ docker images hw5/skills
+IMAGE            ID             DISK USAGE   CONTENT SIZE   EXTRA
+hw5/skills:1.0   3da3f90a9868        253MB         60.1MB
+$ docker image inspect hw5/skills:1.0 --format 'id {{.Id}} arch {{.Architecture}} user {{.Config.User}} cmd {{.Config.Cmd}}'
+id sha256:3da3f90a9868e79839f96125c739e2c04ddad9b516c52564429806663a31d2fb arch arm64 user 1000:1000 cmd [python src/k8s_run.py]
+$ docker run --rm hw5/skills:1.0 python -c 'import sys, boto3; print("python", sys.version.split()[0], "boto3", boto3.__version__)'
+python 3.14.10 boto3 1.43.115
+$ for n in hw5-control-plane hw5-worker hw5-worker2; do echo "$n: $(docker exec $n crictl images | grep hw5/skills)"; done
+hw5-control-plane: docker.io/hw5/skills                            1.0                  ff361920262f5       60.1MB
+hw5-worker: docker.io/hw5/skills                            1.0                  ff361920262f5       60.1MB
+hw5-worker2: docker.io/hw5/skills                            1.0                  ff361920262f5       60.1MB
+\end{Verbatim}

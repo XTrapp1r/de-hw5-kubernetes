@@ -1,0 +1,506 @@
+
+# ===== Классы приоритета =====
+
+$ cat k8s/sched/priorityclasses.yaml
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: batch-low
+value: 1000
+preemptionPolicy: PreemptLowerPriority
+description: background batch, may be preempted
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: batch-high
+value: 100000
+preemptionPolicy: PreemptLowerPriority
+description: urgent batch, preempts batch-low
+
+$ kubectl apply -f k8s/sched/priorityclasses.yaml
+priorityclass.scheduling.k8s.io/batch-low unchanged
+priorityclass.scheduling.k8s.io/batch-high unchanged
+
+$ kubectl get priorityclass
+NAME                      VALUE        GLOBAL-DEFAULT   AGE     PREEMPTIONPOLICY
+batch-high                100000       false            4m6s    PreemptLowerPriority
+batch-low                 1000         false            4m6s    PreemptLowerPriority
+system-cluster-critical   2000000000   false            4m33s   PreemptLowerPriority
+system-node-critical      2000001000   false            4m33s   PreemptLowerPriority
+
+# ===== Низкий приоритет: low-parts, 3 части по 1 CPU, podFailurePolicy Ignore для DisruptionTarget =====
+
+$ sed -n '/^spec:/,/^  template:/p' k8s/sched/low-parts.yaml; grep -E 'priorityClassName|cpu:' k8s/sched/low-parts.yaml
+spec:
+  completionMode: Indexed
+  completions: 3
+  parallelism: 3
+  backoffLimit: 0
+  podFailurePolicy:
+    rules:
+      - action: Ignore
+        onPodConditions:
+          - type: DisruptionTarget
+  template:
+      priorityClassName: "batch-low"
+              cpu: "1"
+              cpu: "1"
+
+$ kubectl apply -f k8s/sched/low-parts.yaml
+job.batch/low-parts created
+
+$ wait_pods hw5 app=low-parts 3
+
+$ kubectl -n hw5 get pods -o wide
+NAME                READY   STATUS    RESTARTS   AGE   IP            NODE          NOMINATED NODE   READINESS GATES
+low-parts-0-4wr6q   1/1     Running   0          1s    10.244.1.24   hw5-worker2   <none>           <none>
+low-parts-1-hdvbv   1/1     Running   0          1s    10.244.1.23   hw5-worker2   <none>           <none>
+low-parts-2-nnz4z   1/1     Running   0          1s    10.244.1.25   hw5-worker2   <none>           <none>
+
+# ===== Высокий приоритет: pairs-urgent, requests cpu=2 -> вытеснение =====
+
+$ grep -E 'priorityClassName' k8s/sched/pairs-urgent.yaml; grep -A7 'resources:' k8s/sched/pairs-urgent.yaml
+      priorityClassName: "batch-high"
+          resources:
+            requests:
+              cpu: "2"
+              memory: 160Mi
+            limits:
+              cpu: "4"
+              memory: 160Mi
+
+$ kubectl apply -f k8s/sched/pairs-urgent.yaml
+job.batch/pairs-urgent created
+
+$ kubectl -n hw5 get pods -o wide
+NAME                 READY   STATUS      RESTARTS   AGE   IP            NODE          NOMINATED NODE   READINESS GATES
+low-parts-0-4wr6q    1/1     Running     0          5s    10.244.1.24   hw5-worker2   <none>           <none>
+pairs-urgent-jwztw   0/1     Completed   0          4s    10.244.1.26   hw5-worker2   <none>           <none>
+
+$ kubectl -n hw5 wait --for=condition=complete job/pairs-urgent --timeout=180s
+job.batch/pairs-urgent condition met
+
+$ kubectl -n hw5 get pods -o wide
+NAME                 READY   STATUS      RESTARTS   AGE   IP            NODE          NOMINATED NODE   READINESS GATES
+low-parts-0-4wr6q    1/1     Running     0          6s    10.244.1.24   hw5-worker2   <none>           <none>
+pairs-urgent-jwztw   0/1     Completed   0          5s    10.244.1.26   hw5-worker2   <none>           <none>
+
+$ kubectl -n hw5 get events --sort-by=.lastTimestamp -o custom-columns='TIME:.lastTimestamp,REASON:.reason,OBJECT:.involvedObject.name,MESSAGE:.message' | grep -E 'REASON|Preempt|FailedScheduling|Killing|SuccessfulCreate|Scheduled'
+TIME                   REASON                 OBJECT                  MESSAGE
+2026-11-26T17:10:53Z   SuccessfulCreate       pairs-oom               Created pod: pairs-oom-kk7wv
+2026-11-26T17:10:53Z   Scheduled              pairs-oom-kk7wv         Successfully assigned hw5/pairs-oom-kk7wv to hw5-worker2
+2026-11-26T17:11:04Z   SuccessfulCreate       pairs-oom               Created pod: pairs-oom-5mvsl
+2026-11-26T17:11:04Z   Scheduled              pairs-oom-5mvsl         Successfully assigned hw5/pairs-oom-5mvsl to hw5-worker2
+2026-11-26T17:11:07Z   SuccessfulCreate       pairs-measure           Created pod: pairs-measure-bhdkw
+2026-11-26T17:11:07Z   Scheduled              pairs-measure-bhdkw     Successfully assigned hw5/pairs-measure-bhdkw to hw5-worker2
+2026-11-26T17:11:11Z   Scheduled              pairs-measure-flm6z     Successfully assigned hw5/pairs-measure-flm6z to hw5-worker2
+2026-11-26T17:11:11Z   SuccessfulCreate       pairs-measure           Created pod: pairs-measure-flm6z
+2026-11-26T17:11:16Z   Scheduled              pairs-measure-cp4hs     Successfully assigned hw5/pairs-measure-cp4hs to hw5-worker2
+2026-11-26T17:11:16Z   SuccessfulCreate       pairs-measure           Created pod: pairs-measure-cp4hs
+2026-11-26T17:11:21Z   SuccessfulCreate       pairs-measure           Created pod: pairs-measure-vgl7l
+2026-11-26T17:11:21Z   Scheduled              pairs-measure-vgl7l     Successfully assigned hw5/pairs-measure-vgl7l to hw5-worker2
+2026-11-26T17:11:26Z   SuccessfulCreate       pairs-measure           Created pod: pairs-measure-m6798
+2026-11-26T17:11:26Z   Scheduled              pairs-measure-m6798     Successfully assigned hw5/pairs-measure-m6798 to hw5-worker2
+2026-11-26T17:11:32Z   Scheduled              pairs-tuned-n9mtm       Successfully assigned hw5/pairs-tuned-n9mtm to hw5-worker2
+2026-11-26T17:11:32Z   SuccessfulCreate       pairs-tuned             Created pod: pairs-tuned-n9mtm
+2026-11-26T17:11:39Z   Scheduled              pairs-sweep-80-smzzz    Successfully assigned hw5/pairs-sweep-80-smzzz to hw5-worker2
+2026-11-26T17:11:39Z   SuccessfulCreate       pairs-sweep-80          Created pod: pairs-sweep-80-smzzz
+2026-11-26T17:11:42Z   SuccessfulCreate       pairs-sweep-96          Created pod: pairs-sweep-96-sxmx9
+2026-11-26T17:11:42Z   Scheduled              pairs-sweep-96-sxmx9    Successfully assigned hw5/pairs-sweep-96-sxmx9 to hw5-worker2
+2026-11-26T17:11:46Z   SuccessfulCreate       pairs-sweep-112         Created pod: pairs-sweep-112-d4kgv
+2026-11-26T17:11:46Z   Scheduled              pairs-sweep-112-d4kgv   Successfully assigned hw5/pairs-sweep-112-d4kgv to hw5-worker2
+2026-11-26T17:11:49Z   Scheduled              pairs-sweep-128-ghwb9   Successfully assigned hw5/pairs-sweep-128-ghwb9 to hw5-worker2
+2026-11-26T17:11:49Z   SuccessfulCreate       pairs-sweep-128         Created pod: pairs-sweep-128-ghwb9
+2026-11-26T17:13:07Z   Scheduled              s3-migrate-8b4gg        Successfully assigned hw5/s3-migrate-8b4gg to hw5-worker
+2026-11-26T17:13:07Z   SuccessfulCreate       s3-migrate              Created pod: s3-migrate-8b4gg
+2026-11-26T17:13:18Z   SuccessfulCreate       pairs-parts             Created pod: pairs-parts-0-gvshx
+2026-11-26T17:13:18Z   Scheduled              pairs-parts-1-7nl7w     Successfully assigned hw5/pairs-parts-1-7nl7w to hw5-worker2
+2026-11-26T17:13:18Z   SuccessfulCreate       pairs-parts             Created pod: pairs-parts-2-8tjlw
+2026-11-26T17:13:18Z   SuccessfulCreate       pairs-parts             Created pod: pairs-parts-3-t86qt
+2026-11-26T17:13:18Z   SuccessfulCreate       pairs-parts             Created pod: pairs-parts-1-7nl7w
+2026-11-26T17:13:18Z   Scheduled              pairs-parts-0-gvshx     Successfully assigned hw5/pairs-parts-0-gvshx to hw5-worker
+2026-11-26T17:13:18Z   Scheduled              pairs-parts-3-t86qt     Successfully assigned hw5/pairs-parts-3-t86qt to hw5-worker2
+2026-11-26T17:13:18Z   Scheduled              pairs-parts-2-8tjlw     Successfully assigned hw5/pairs-parts-2-8tjlw to hw5-worker
+2026-11-26T17:13:21Z   Scheduled              pairs-parts-5-rc494     Successfully assigned hw5/pairs-parts-5-rc494 to hw5-worker2
+2026-11-26T17:13:21Z   Scheduled              pairs-parts-4-mmptp     Successfully assigned hw5/pairs-parts-4-mmptp to hw5-worker
+2026-11-26T17:13:21Z   SuccessfulCreate       pairs-parts             Created pod: pairs-parts-4-mmptp
+2026-11-26T17:13:21Z   SuccessfulCreate       pairs-parts             Created pod: pairs-parts-5-rc494
+2026-11-26T17:13:22Z   SuccessfulCreate       pairs-parts             Created pod: pairs-parts-6-gg2x5
+2026-11-26T17:13:22Z   Scheduled              pairs-parts-6-gg2x5     Successfully assigned hw5/pairs-parts-6-gg2x5 to hw5-worker
+2026-11-26T17:13:22Z   SuccessfulCreate       pairs-parts             Created pod: pairs-parts-7-lfgv9
+2026-11-26T17:13:23Z   Scheduled              pairs-parts-7-lfgv9     Successfully assigned hw5/pairs-parts-7-lfgv9 to hw5-worker2
+2026-11-26T17:13:28Z   SuccessfulCreate       pairs-merge             Created pod: pairs-merge-6489n
+2026-11-26T17:13:28Z   Scheduled              pairs-merge-6489n       Successfully assigned hw5/pairs-merge-6489n to hw5-worker2
+2026-11-26T17:13:39Z   SuccessfulCreate       bg-cpu                  Created pod: bg-cpu-0-f4j2h
+2026-11-26T17:13:39Z   Scheduled              bg-cpu-0-f4j2h          Successfully assigned hw5/bg-cpu-0-f4j2h to hw5-worker2
+2026-11-26T17:13:39Z   Scheduled              bg-cpu-1-nhc6g          Successfully assigned hw5/bg-cpu-1-nhc6g to hw5-worker2
+2026-11-26T17:13:39Z   SuccessfulCreate       bg-cpu                  Created pod: bg-cpu-2-vf6jx
+2026-11-26T17:13:39Z   Scheduled              bg-cpu-2-vf6jx          Successfully assigned hw5/bg-cpu-2-vf6jx to hw5-worker2
+2026-11-26T17:13:39Z   SuccessfulCreate       bg-cpu                  Created pod: bg-cpu-1-nhc6g
+2026-11-26T17:13:40Z   SuccessfulCreate       pairs-wait              Created pod: pairs-wait-ztldf
+2026-11-26T17:14:21Z   Scheduled              pairs-wait-ztldf        Successfully assigned hw5/pairs-wait-ztldf to hw5-worker2
+2026-11-26T17:14:21Z   FailedScheduling       pairs-wait-ztldf        0/3 nodes are available: 1 Insufficient cpu, 1 node(s) didn't match Pod's node affinity/selector, 1 node(s) had untolerated taint(s). preemption: 0/3 nodes are available: 1 No preemption victims found for incoming pod, 2 Preemption is not helpful for scheduling.
+2026-11-26T17:14:32Z   Scheduled              low-parts-1-hdvbv       Successfully assigned hw5/low-parts-1-hdvbv to hw5-worker2
+2026-11-26T17:14:32Z   SuccessfulCreate       low-parts               Created pod: low-parts-0-4wr6q
+2026-11-26T17:14:32Z   SuccessfulCreate       low-parts               Created pod: low-parts-2-nnz4z
+2026-11-26T17:14:32Z   Scheduled              low-parts-0-4wr6q       Successfully assigned hw5/low-parts-0-4wr6q to hw5-worker2
+2026-11-26T17:14:32Z   Scheduled              low-parts-2-nnz4z       Successfully assigned hw5/low-parts-2-nnz4z to hw5-worker2
+2026-11-26T17:14:32Z   SuccessfulCreate       low-parts               Created pod: low-parts-1-hdvbv
+2026-11-26T17:14:33Z   Preempted              low-parts-2-nnz4z       Preempted by pod afcb6b22-2030-4c99-9908-f7c80b4ed31e on node hw5-worker2
+2026-11-26T17:14:33Z   SuccessfulCreate       pairs-urgent            Created pod: pairs-urgent-jwztw
+2026-11-26T17:14:33Z   FailedScheduling       pairs-urgent-jwztw      0/3 nodes are available: 1 Insufficient cpu, 1 node(s) didn't match Pod's node affinity/selector, 1 node(s) had untolerated taint(s). preemption: found a potential placement for pod on node hw5-worker2, preempting 2 victims
+2026-11-26T17:14:33Z   Preempted              low-parts-1-hdvbv       Preempted by pod afcb6b22-2030-4c99-9908-f7c80b4ed31e on node hw5-worker2
+2026-11-26T17:14:33Z   Killing                low-parts-2-nnz4z       Stopping container part
+2026-11-26T17:14:33Z   Killing                low-parts-1-hdvbv       Stopping container part
+2026-11-26T17:14:34Z   FailedScheduling       pairs-urgent-jwztw      0/3 nodes are available: 1 Insufficient cpu, 1 node(s) didn't match Pod's node affinity/selector, 1 node(s) had untolerated taint(s). preemption: not eligible due to a terminating pod on the nominated node.
+2026-11-26T17:14:34Z   Scheduled              pairs-urgent-jwztw      Successfully assigned hw5/pairs-urgent-jwztw to hw5-worker2
+
+$ kubectl -n hw5 wait --for=condition=complete job/low-parts --timeout=300s
+job.batch/low-parts condition met
+
+$ python3 src/concurrency.py logs/07_preempt_watch.log 
+максимум одновременно работавших подов (все): 3 (впервые в 20:14:33.059, по журналу наблюдения logs/07_preempt_watch.log)
+
+$ kubectl -n hw5 get job low-parts -o jsonpath='succeeded={.status.succeeded} failed={.status.failed} completedIndexes={.status.completedIndexes}{"\n"}'
+succeeded=3 failed= completedIndexes=0-2
+
+$ times hw5
+t=0: 20:14:32
+POD                                  PRIO NODE         создан назначен ожидание  старт  конец  ИТОГ
+low-parts-0-4wr6q                    1000 hw5-worker2       0        0        0      1     46  Completed (exit 0)
+pairs-urgent-jwztw                 100000 hw5-worker2       1        2        1      2      3  Completed (exit 0)
+low-parts-1-rjgs9                    1000 hw5-worker2      21       21        0     21     66  Completed (exit 0)
+low-parts-2-7clmz                    1000 hw5-worker2      21       21        0     21     66  Completed (exit 0)
+подов 4, завершённых 4
+
+$ cat logs/07_preempt_watch.log
+20:14:32.614 POD                 PRIO   NODE     NOMINATED   PHASE     REASON   DISRUPTION   DELETING
+20:14:32.614 low-parts-0-4wr6q   1000   <none>   <none>      Pending   <none>   <none>       <none>
+20:14:32.615 low-parts-2-nnz4z   1000   <none>   <none>      Pending   <none>   <none>       <none>
+20:14:32.617 low-parts-1-hdvbv   1000   <none>   <none>      Pending   <none>   <none>       <none>
+20:14:32.618 low-parts-0-4wr6q   1000   hw5-worker2   <none>      Pending   <none>   <none>       <none>
+20:14:32.618 low-parts-2-nnz4z   1000   hw5-worker2   <none>      Pending   <none>   <none>       <none>
+20:14:32.622 low-parts-1-hdvbv   1000   hw5-worker2   <none>      Pending   <none>   <none>       <none>
+20:14:32.625 low-parts-0-4wr6q   1000   hw5-worker2   <none>      Pending   <none>   <none>       <none>
+20:14:32.629 low-parts-1-hdvbv   1000   hw5-worker2   <none>      Pending   <none>   <none>       <none>
+20:14:32.633 low-parts-2-nnz4z   1000   hw5-worker2   <none>      Pending   <none>   <none>       <none>
+20:14:33.015 low-parts-1-hdvbv   1000   hw5-worker2   <none>      Pending   <none>   <none>       <none>
+20:14:33.019 low-parts-0-4wr6q   1000   hw5-worker2   <none>      Pending   <none>   <none>       <none>
+20:14:33.024 low-parts-2-nnz4z   1000   hw5-worker2   <none>      Pending   <none>   <none>       <none>
+20:14:33.053 low-parts-1-hdvbv   1000   hw5-worker2   <none>      Running   <none>   <none>       <none>
+20:14:33.056 low-parts-0-4wr6q   1000   hw5-worker2   <none>      Running   <none>   <none>       <none>
+20:14:33.059 low-parts-2-nnz4z   1000   hw5-worker2   <none>      Running   <none>   <none>       <none>
+20:14:33.878 pairs-urgent-jwztw   100000   <none>        <none>      Pending   <none>   <none>       <none>
+20:14:33.883 low-parts-1-hdvbv    1000     hw5-worker2   <none>      Running   <none>   PreemptionByScheduler   <none>
+20:14:33.884 pairs-urgent-jwztw   100000   <none>        hw5-worker2   Pending   <none>   <none>                  <none>
+20:14:33.888 low-parts-1-hdvbv    1000     hw5-worker2   <none>        Running   <none>   PreemptionByScheduler   2026-11-26T17:15:03Z
+20:14:33.891 low-parts-2-nnz4z    1000     hw5-worker2   <none>        Running   <none>   PreemptionByScheduler   <none>
+20:14:33.895 low-parts-2-nnz4z    1000     hw5-worker2   <none>        Running   <none>   PreemptionByScheduler   2026-11-26T17:15:03Z
+20:14:33.904 low-parts-1-hdvbv    1000     hw5-worker2   <none>        Running   <none>   PreemptionByScheduler   2026-11-26T17:15:03Z
+20:14:33.913 low-parts-2-nnz4z    1000     hw5-worker2   <none>        Running   <none>   PreemptionByScheduler   2026-11-26T17:15:03Z
+20:14:34.025 low-parts-2-nnz4z    1000     hw5-worker2   <none>        Failed    Error    PreemptionByScheduler   2026-11-26T17:15:03Z
+20:14:34.027 pairs-urgent-jwztw   100000   <none>        hw5-worker2   Pending   <none>   <none>                  <none>
+20:14:34.052 low-parts-1-hdvbv    1000     hw5-worker2   <none>        Failed    Error    PreemptionByScheduler   2026-11-26T17:15:03Z
+20:14:34.055 pairs-urgent-jwztw   100000   hw5-worker2   <none>        Pending   <none>   <none>                  <none>
+20:14:34.059 pairs-urgent-jwztw   100000   hw5-worker2   <none>        Pending   <none>   <none>                  <none>
+20:14:34.428 pairs-urgent-jwztw   100000   hw5-worker2   <none>        Pending   <none>   <none>                  <none>
+20:14:34.459 pairs-urgent-jwztw   100000   hw5-worker2   <none>        Running   <none>   <none>                  <none>
+20:14:34.585 low-parts-2-nnz4z    1000     hw5-worker2   <none>        Failed    Error    PreemptionByScheduler   2026-11-26T17:14:34Z
+20:14:34.588 low-parts-1-hdvbv    1000     hw5-worker2   <none>        Failed    Error    PreemptionByScheduler   2026-11-26T17:14:34Z
+20:14:34.629 low-parts-2-nnz4z    1000     hw5-worker2   <none>        Failed    Error    PreemptionByScheduler   2026-11-26T17:14:34Z
+20:14:34.629 low-parts-1-hdvbv    1000     hw5-worker2   <none>        Failed    Error    PreemptionByScheduler   2026-11-26T17:14:34Z
+20:14:35.586 pairs-urgent-jwztw   100000   hw5-worker2   <none>        Running   Completed   <none>                  <none>
+20:14:36.642 pairs-urgent-jwztw   100000   hw5-worker2   <none>        Succeeded   Completed   <none>                  <none>
+20:14:36.898 pairs-urgent-jwztw   100000   hw5-worker2   <none>        Succeeded   Completed   <none>                  <none>
+20:14:53.010 low-parts-1-rjgs9    1000     <none>        <none>        Pending     <none>      <none>                  <none>
+20:14:53.012 low-parts-1-rjgs9    1000     hw5-worker2   <none>        Pending     <none>      <none>                  <none>
+20:14:53.012 low-parts-2-7clmz    1000     <none>        <none>        Pending     <none>      <none>                  <none>
+20:14:53.016 low-parts-2-7clmz    1000     hw5-worker2   <none>        Pending     <none>      <none>                  <none>
+20:14:53.018 low-parts-1-rjgs9    1000     hw5-worker2   <none>        Pending     <none>      <none>                  <none>
+20:14:53.022 low-parts-2-7clmz    1000     hw5-worker2   <none>        Pending     <none>      <none>                  <none>
+20:14:53.394 low-parts-2-7clmz    1000     hw5-worker2   <none>        Pending     <none>      <none>                  <none>
+20:14:53.398 low-parts-1-rjgs9    1000     hw5-worker2   <none>        Pending     <none>      <none>                  <none>
+20:14:53.442 low-parts-2-7clmz    1000     hw5-worker2   <none>        Running     <none>      <none>                  <none>
+20:14:53.447 low-parts-1-rjgs9    1000     hw5-worker2   <none>        Running     <none>      <none>                  <none>
+20:15:18.660 low-parts-0-4wr6q    1000     hw5-worker2   <none>        Running     Completed   <none>                  <none>
+20:15:19.711 low-parts-0-4wr6q    1000     hw5-worker2   <none>        Succeeded   Completed   <none>                  <none>
+20:15:20.673 low-parts-0-4wr6q    1000     hw5-worker2   <none>        Succeeded   Completed   <none>                  <none>
+20:15:39.698 low-parts-2-7clmz    1000     hw5-worker2   <none>        Running     Completed   <none>                  <none>
+20:15:39.704 low-parts-1-rjgs9    1000     hw5-worker2   <none>        Running     Completed   <none>                  <none>
+20:15:40.751 low-parts-2-7clmz    1000     hw5-worker2   <none>        Succeeded   Completed   <none>                  <none>
+20:15:40.771 low-parts-1-rjgs9    1000     hw5-worker2   <none>        Succeeded   Completed   <none>                  <none>
+20:15:41.706 low-parts-2-7clmz    1000     hw5-worker2   <none>        Succeeded   Completed   <none>                  <none>
+20:15:41.711 low-parts-1-rjgs9    1000     hw5-worker2   <none>        Succeeded   Completed   <none>                  <none>
+20:15:41.713 low-parts-2-7clmz    1000     hw5-worker2   <none>        Succeeded   Completed   <none>                  <none>
+20:15:41.717 low-parts-1-rjgs9    1000     hw5-worker2   <none>        Succeeded   Completed   <none>                  <none>
+
+$ podlogs hw5 run=urgent pairs-urgent
+### pairs-urgent-jwztw
+pod pairs-urgent-jwztw узел hw5-worker2: requests cpu=2000m memory=160Mi, limits cpu=4000m memory=160Mi; cgroup memory.max=160.0 MiB, memory.oom.group=1, cpu.max=400000 100000
+[mem   0.0s] current=10.2 MiB anon=8.9 MiB file=0.0 MiB
+[mem   0.1s] current=25.8 MiB anon=24.9 MiB file=0.0 MiB
+[mem   0.2s] current=32.6 MiB anon=31.6 MiB file=0.0 MiB
+[mem   0.3s] current=37.4 MiB anon=36.0 MiB file=0.0 MiB
+[mem   0.4s] current=48.2 MiB anon=45.6 MiB file=0.0 MiB
+вход s3://hh-lake/raw/hh/all_vacancies.csv: 47339239 байт; словарь: 57 навыков; impl=v2
+сплитов M=12 по 4 МБ, редьюсеров R=4, воркеров W=4
+[  0.01s] запущено воркеров: 4, pid [12, 13, 14, 15]
+[mem   0.5s] current=115.3 MiB anon=109.6 MiB file=0.1 MiB
+[mem   0.6s] current=122.0 MiB anon=111.8 MiB file=0.5 MiB
+[mem   0.8s] current=61.1 MiB anon=56.1 MiB file=1.7 MiB
+
+счётчики: прочитано 47429362 байт за 23 GET (из них дочитываний строки за границей чанка: 11), объект 47339239 байт
+  строк-записей: 68584, вакансий варианта: 1815, из них с навыками: 1792
+  навыков в вакансии -> число вакансий: {0: 23, 1: 51, 2: 185, 3: 303, 4: 401, 5: 345, 6: 284, 7: 137, 8: 43, 9: 24, 10: 15, 11: 2, 12: 2}
+  map: выдано пар (ключ,1) 47976, записей в shuffle 17742 (851254 байт)
+  отказов: map 0, reduce 0, перезапущено воркеров 0
+ k  сочетаний выдано  разных ключей  сумма частот
+ 1              8078             57          8078
+ 2             17072           1227         17072
+ 3             22826           6630         22826
+время, с: старт воркеров 0.013, map 0.232, reduce 0.002, выгрузка 0.045, всего 0.622
+результат: s3://hh-lake/results/k8s/urgent/{skills_k1.csv,pairs_k2.csv,triples_k3.csv}
+BENCH {"impl": "v2", "chunk_mb": 4.0, "workers": 4, "time_s": {"workers_start": 0.013, "map": 0.232, "reduce": 0.002, "output": 0.045, "total": 0.622}, "variant_vacancies": 1815}
+MEM peak=124.8 MiB (memory.peak), max sampled current=122.1 MiB, anon=112.0 MiB, file=1.7 MiB; events oom=0 oom_kill=0 max=0 high=0; exit 0, 0.84 s
+TOP-10 пар:
+TOP  1. C + C++: 424
+TOP  2. C++ + Linux: 386
+TOP  3. C++ + Алгоритмы и структуры данных: 258
+TOP  4. C++ + Qt: 223
+TOP  5. C++ + Многопоточность: 188
+TOP  6. C++ + Архитектура ПО: 187
+TOP  7. C + Linux: 186
+TOP  8. C++ + STL: 182
+TOP  9. C++ + Оптимизация производительности: 170
+TOP 10. C++ + Сети TCP/IP: 168
+
+$ podlogs hw5 app=low-parts low-parts
+### low-parts-0-4wr6q
+часть 0/3: байты [0, 15779746) из 47339239, low-parts-0-4wr6q узел hw5-worker2, приоритет batch-low
+  часть 0: повтор 5, 1.1 с
+  часть 0: повтор 10, 1.8 с
+  часть 0: повтор 15, 2.5 с
+  часть 0: повтор 20, 3.2 с
+  часть 0: повтор 25, 3.9 с
+  часть 0: повтор 30, 4.6 с
+  часть 0: повтор 35, 5.3 с
+  часть 0: повтор 40, 6.0 с
+  часть 0: повтор 45, 6.6 с
+  часть 0: повтор 50, 7.3 с
+  часть 0: повтор 55, 8.0 с
+  часть 0: повтор 60, 8.7 с
+  часть 0: повтор 65, 9.4 с
+  часть 0: повтор 70, 10.1 с
+  часть 0: повтор 75, 10.8 с
+  часть 0: повтор 80, 11.5 с
+  часть 0: повтор 85, 12.2 с
+  часть 0: повтор 90, 12.9 с
+  часть 0: повтор 95, 13.6 с
+  часть 0: повтор 100, 14.2 с
+  часть 0: повтор 105, 14.9 с
+  часть 0: повтор 110, 15.6 с
+  часть 0: повтор 115, 16.3 с
+  часть 0: повтор 120, 17.0 с
+  часть 0: повтор 125, 17.7 с
+  часть 0: повтор 130, 18.4 с
+  часть 0: повтор 135, 19.1 с
+  часть 0: повтор 140, 19.8 с
+  часть 0: повтор 145, 20.5 с
+  часть 0: повтор 150, 21.2 с
+  часть 0: повтор 155, 21.9 с
+  часть 0: повтор 160, 22.6 с
+  часть 0: повтор 165, 23.3 с
+  часть 0: повтор 170, 24.0 с
+  часть 0: повтор 175, 24.7 с
+  часть 0: повтор 180, 25.4 с
+  часть 0: повтор 185, 26.2 с
+  часть 0: повтор 190, 26.9 с
+  часть 0: повтор 195, 27.6 с
+  часть 0: повтор 200, 28.3 с
+  часть 0: повтор 205, 29.0 с
+  часть 0: повтор 210, 29.7 с
+  часть 0: повтор 215, 30.4 с
+  часть 0: повтор 220, 31.1 с
+  часть 0: повтор 225, 31.8 с
+  часть 0: повтор 230, 32.5 с
+  часть 0: повтор 235, 33.3 с
+  часть 0: повтор 240, 34.0 с
+  часть 0: повтор 245, 34.7 с
+  часть 0: повтор 250, 35.4 с
+  часть 0: повтор 255, 36.1 с
+  часть 0: повтор 260, 36.8 с
+  часть 0: повтор 265, 37.5 с
+  часть 0: повтор 270, 38.2 с
+  часть 0: повтор 275, 39.0 с
+  часть 0: повтор 280, 39.7 с
+  часть 0: повтор 285, 40.4 с
+  часть 0: повтор 290, 41.1 с
+  часть 0: повтор 295, 41.8 с
+  часть 0: повтор 300, 42.5 с
+  часть 0: повтор 305, 43.2 с
+  часть 0: повтор 310, 43.9 с
+  часть 0: повтор 315, 44.6 с
+часть 0: строк 22968, вакансий C/C++ 282, ключей 2696, прочитано 15787938 байт за 2 GET, проходов 318, 45.092 с, пик памяти 52.3 MiB -> s3://hh-lake/results/k8s/low-parts/parts/part-000.tsv
+### low-parts-1-rjgs9
+часть 1/3: байты [15779746, 31559492) из 47339239, low-parts-1-rjgs9 узел hw5-worker2, приоритет batch-low
+  часть 1: повтор 5, 2.0 с
+  часть 1: повтор 10, 3.7 с
+  часть 1: повтор 15, 5.4 с
+  часть 1: повтор 20, 7.1 с
+  часть 1: повтор 25, 8.8 с
+  часть 1: повтор 30, 10.6 с
+  часть 1: повтор 35, 12.2 с
+  часть 1: повтор 40, 13.9 с
+  часть 1: повтор 45, 15.6 с
+  часть 1: повтор 50, 17.3 с
+  часть 1: повтор 55, 19.0 с
+  часть 1: повтор 60, 20.7 с
+  часть 1: повтор 65, 22.3 с
+  часть 1: повтор 70, 24.0 с
+  часть 1: повтор 75, 25.7 с
+  часть 1: повтор 80, 27.4 с
+  часть 1: повтор 85, 29.1 с
+  часть 1: повтор 90, 30.7 с
+  часть 1: повтор 95, 32.4 с
+  часть 1: повтор 100, 34.1 с
+  часть 1: повтор 105, 35.8 с
+  часть 1: повтор 110, 37.4 с
+  часть 1: повтор 115, 39.1 с
+  часть 1: повтор 120, 40.8 с
+  часть 1: повтор 125, 42.5 с
+  часть 1: повтор 130, 44.1 с
+часть 1: строк 23683, вакансий C/C++ 1300, ключей 6722, прочитано 15787939 байт за 2 GET, проходов 133, 45.164 с, пик памяти 53.8 MiB -> s3://hh-lake/results/k8s/low-parts/parts/part-001.tsv
+### low-parts-2-7clmz
+часть 2/3: байты [31559492, 47339239) из 47339239, low-parts-2-7clmz узел hw5-worker2, приоритет batch-low
+  часть 2: повтор 5, 1.0 с
+  часть 2: повтор 10, 1.6 с
+  часть 2: повтор 15, 2.2 с
+  часть 2: повтор 20, 2.9 с
+  часть 2: повтор 25, 3.5 с
+  часть 2: повтор 30, 4.1 с
+  часть 2: повтор 35, 4.8 с
+  часть 2: повтор 40, 5.4 с
+  часть 2: повтор 45, 6.0 с
+  часть 2: повтор 50, 6.7 с
+  часть 2: повтор 55, 7.3 с
+  часть 2: повтор 60, 7.9 с
+  часть 2: повтор 65, 8.6 с
+  часть 2: повтор 70, 9.2 с
+  часть 2: повтор 75, 9.8 с
+  часть 2: повтор 80, 10.5 с
+  часть 2: повтор 85, 11.1 с
+  часть 2: повтор 90, 11.7 с
+  часть 2: повтор 95, 12.4 с
+  часть 2: повтор 100, 13.0 с
+  часть 2: повтор 105, 13.6 с
+  часть 2: повтор 110, 14.3 с
+  часть 2: повтор 115, 14.9 с
+  часть 2: повтор 120, 15.5 с
+  часть 2: повтор 125, 16.2 с
+  часть 2: повтор 130, 16.8 с
+  часть 2: повтор 135, 17.4 с
+  часть 2: повтор 140, 18.1 с
+  часть 2: повтор 145, 18.7 с
+  часть 2: повтор 150, 19.3 с
+  часть 2: повтор 155, 20.0 с
+  часть 2: повтор 160, 20.6 с
+  часть 2: повтор 165, 21.2 с
+  часть 2: повтор 170, 21.9 с
+  часть 2: повтор 175, 22.5 с
+  часть 2: повтор 180, 23.1 с
+  часть 2: повтор 185, 23.8 с
+  часть 2: повтор 190, 24.4 с
+  часть 2: повтор 195, 25.0 с
+  часть 2: повтор 200, 25.7 с
+  часть 2: повтор 205, 26.3 с
+  часть 2: повтор 210, 26.9 с
+  часть 2: повтор 215, 27.5 с
+  часть 2: повтор 220, 28.2 с
+  часть 2: повтор 225, 28.8 с
+  часть 2: повтор 230, 29.4 с
+  часть 2: повтор 235, 30.0 с
+  часть 2: повтор 240, 30.7 с
+  часть 2: повтор 245, 31.3 с
+  часть 2: повтор 250, 31.9 с
+  часть 2: повтор 255, 32.6 с
+  часть 2: повтор 260, 33.2 с
+  часть 2: повтор 265, 33.8 с
+  часть 2: повтор 270, 34.4 с
+  часть 2: повтор 275, 35.1 с
+  часть 2: повтор 280, 35.7 с
+  часть 2: повтор 285, 36.3 с
+  часть 2: повтор 290, 36.9 с
+  часть 2: повтор 295, 37.6 с
+  часть 2: повтор 300, 38.2 с
+  часть 2: повтор 305, 38.8 с
+  часть 2: повтор 310, 39.4 с
+  часть 2: повтор 315, 40.1 с
+  часть 2: повтор 320, 40.7 с
+  часть 2: повтор 325, 41.3 с
+  часть 2: повтор 330, 41.9 с
+  часть 2: повтор 335, 42.6 с
+  часть 2: повтор 340, 43.2 с
+  часть 2: повтор 345, 43.8 с
+  часть 2: повтор 350, 44.5 с
+  часть 2: повтор 355, 45.1 с
+часть 2: строк 21933, вакансий C/C++ 233, ключей 2457, прочитано 15779748 байт за 1 GET, проходов 355, 45.098 с, пик памяти 52.3 MiB -> s3://hh-lake/results/k8s/low-parts/parts/part-002.tsv
+
+$ fetch s3k8s results/k8s/urgent urgent
+total 784
+-rw-r--r--@ 1 admin  staff   45282 Nov 26 20:14 pairs_k2.csv
+-rw-r--r--@ 1 admin  staff    1178 Nov 26 20:14 skills_k1.csv
+-rw-r--r--@ 1 admin  staff  346127 Nov 26 20:14 triples_k3.csv
+
+# ===== Итог вытесненной задачи: слияние частей low-parts =====
+
+$ kubectl apply -f k8s/sched/low-merge.yaml
+job.batch/low-merge created
+
+$ kubectl -n hw5 wait --for=condition=complete job/low-merge --timeout=180s
+job.batch/low-merge condition met
+
+$ podlogs hw5 job-name=low-merge low-merge
+### low-merge-tcl6t
+часть 0: [0, 15779746) вакансий 282, ключей 2696, low-parts-0-4wr6q на hw5-worker2, 45.092 с
+часть 1: [15779746, 31559492) вакансий 1300, ключей 6722, low-parts-1-rjgs9 на hw5-worker2, 45.164 с
+часть 2: [31559492, 47339239) вакансий 233, ключей 2457, low-parts-2-7clmz на hw5-worker2, 45.098 с
+частей 3, по узлам {'hw5-worker2': 3}; вакансий C/C++ 1815; разных навыков 57, пар 1227, троек 6630 -> s3://hh-lake/results/k8s/low-parts/
+TOP-10 пар:
+TOP  1. C + C++: 424
+TOP  2. C++ + Linux: 386
+TOP  3. C++ + Алгоритмы и структуры данных: 258
+TOP  4. C++ + Qt: 223
+TOP  5. C++ + Многопоточность: 188
+TOP  6. C++ + Архитектура ПО: 187
+TOP  7. C + Linux: 186
+TOP  8. C++ + STL: 182
+TOP  9. C++ + Оптимизация производительности: 170
+TOP 10. C++ + Сети TCP/IP: 168
+
+$ fetch s3k8s results/k8s/low-parts low-parts
+total 784
+-rw-r--r--@ 1 admin  staff   45282 Nov 26 20:15 pairs_k2.csv
+-rw-r--r--@ 1 admin  staff    1178 Nov 26 20:15 skills_k1.csv
+-rw-r--r--@ 1 admin  staff  346127 Nov 26 20:15 triples_k3.csv
+
+$ python3 src/compare.py ../hw3/results/mapreduce results/urgent results/low-parts
+results/urgent/skills_k1.csv               строк    57  md5 ba8cd64cb8d43fc055564ae9d3235127  СОВПАДАЕТ с ../hw3/results/mapreduce/skills_k1.csv
+results/urgent/pairs_k2.csv                строк  1227  md5 371b9244114b55993c0b8673787cc1fc  СОВПАДАЕТ с ../hw3/results/mapreduce/pairs_k2.csv
+results/urgent/triples_k3.csv              строк  6630  md5 4bdf614b7fdc692ca69e533b5fb5cb94  СОВПАДАЕТ с ../hw3/results/mapreduce/triples_k3.csv
+results/low-parts/skills_k1.csv            строк    57  md5 ba8cd64cb8d43fc055564ae9d3235127  СОВПАДАЕТ с ../hw3/results/mapreduce/skills_k1.csv
+results/low-parts/pairs_k2.csv             строк  1227  md5 371b9244114b55993c0b8673787cc1fc  СОВПАДАЕТ с ../hw3/results/mapreduce/pairs_k2.csv
+results/low-parts/triples_k3.csv           строк  6630  md5 4bdf614b7fdc692ca69e533b5fb5cb94  СОВПАДАЕТ с ../hw3/results/mapreduce/triples_k3.csv
+
+Топ-10 пар: ../hw3/results/mapreduce | results/urgent | results/low-parts
+ 1. C + C++: 424 | 424 | 424  =
+ 2. C++ + Linux: 386 | 386 | 386  =
+ 3. C++ + Алгоритмы и структуры данных: 258 | 258 | 258  =
+ 4. C++ + Qt: 223 | 223 | 223  =
+ 5. C++ + Многопоточность: 188 | 188 | 188  =
+ 6. C++ + Архитектура ПО: 187 | 187 | 187  =
+ 7. C + Linux: 186 | 186 | 186  =
+ 8. C++ + STL: 182 | 182 | 182  =
+ 9. C++ + Оптимизация производительности: 170 | 170 | 170  =
+10. C++ + Сети TCP/IP: 168 | 168 | 168  =
+ИТОГ: все файлы побайтно совпадают с ДЗ-3
